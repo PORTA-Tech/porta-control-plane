@@ -16,8 +16,8 @@ describe('daily digest request guards',()=>{
   expect(r?.status).toBe(202);await expect(r?.json()).resolves.toMatchObject({accepted:true,sent:false,reason:'outside_send_window'});
  });
  it('rejects a Dubai-future date without creating a send record',async()=>{
-  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-23T18:00:00Z'));
-  const r=await handleDailyDigest(request({accountId:'acct',machineId:'m',dateLocal:'2026-12-24',trackedSeconds:7200}),{DB:db,PORTA_DEVICE_AUTH_MODE:'log'});
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-23T19:30:00Z'));
+  const r=await handleDailyDigest(request({accountId:'acct',machineId:'m',dateLocal:'2026-12-25',trackedSeconds:7200}),{DB:db,PORTA_DEVICE_AUTH_MODE:'log'});
   expect(r?.status).toBe(202);await expect(r?.json()).resolves.toMatchObject({accepted:true,sent:false,reason:'future_date_local'});
  });
 });
