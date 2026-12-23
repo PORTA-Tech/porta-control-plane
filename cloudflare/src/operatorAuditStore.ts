@@ -361,8 +361,12 @@ export async function verifyDecisionTraceOnD1(
   if (trace.action_decision !== expected && trace.action_decision !== 'cooldown' && trace.action_decision !== 'blocked') {
     differences.push({ field_name: 'action_decision', expected_value: expected, actual_value: trace.action_decision });
   }
-  return { trace_id: trace.trace_id, result: differences.length === 0 && signatureOk ? 'match' : 'mismatch',
-    differences, signature_verification: signatureOk ? 'verified' : 'invalid' };
+  const result: ReplayVerificationOnD1['result'] = differences.length === 0 && signatureOk ? 'match' : 'mismatch';
+  try {
+    await incrementAuditMetricOnD1(db, 'audit_signature_verification_total', 1, { result: signatureOk ? 'verified' : 'invalid' });
+    if (result === 'mismatch') await incrementAuditMetricOnD1(db, 'audit_replay_mismatch_total', 1, { trace_id: trace.trace_id });
+  } catch { /* verification result must not be hidden by metrics storage failure */ }
+  return { trace_id: trace.trace_id, result, differences, signature_verification: signatureOk ? 'verified' : 'invalid' };
 }
 
 export interface AuditMetricOnD1 {
