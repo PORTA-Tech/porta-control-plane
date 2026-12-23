@@ -243,7 +243,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const previousPayload = previous?.payload && typeof previous.payload === 'object'
       ? previous.payload as Record<string, unknown> : {};
     const expiresAt = state.currentConfigExpiresAtUtc ?? state.appliedAtUtc ?? new Date().toISOString();
-    const expiresMs = Date.parse(expiresAt);
+    const expiresMs = state.currentConfigExpiresAtUtc ? Date.parse(state.currentConfigExpiresAtUtc) : Number.NaN;
     const expiryCountdownSeconds = Number.isFinite(expiresMs) ? Math.max(0, Math.floor((expiresMs - Date.now()) / 1000)) : 0;
     const signatureValidity = state.currentConfigSignatureValid ?? false;
     const integrityStatus = !signatureValidity || !ledgerIntegrity.ok || !Number.isFinite(expiresMs) || expiresMs <= Date.now()
