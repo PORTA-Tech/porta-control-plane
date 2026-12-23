@@ -25,7 +25,7 @@ const mocks = vi.hoisted(() => ({
   readRolloutValidationReportOnD1: vi.fn(), upsertRolloutValidationReportOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
-  findAuthSessionRecordByToken: vi.fn(),
+  findAuthSessionRecordByToken: vi.fn(), listMachineSummariesOnD1: vi.fn(), listPresenceOnD1: vi.fn(),
   listSecurityRolesOnD1: vi.fn(), readSecurityPermissionsMatrixOnD1: vi.fn(), readPermissionsForRoleOnD1: vi.fn()
 }));
 
@@ -85,6 +85,8 @@ vi.mock('./operatorAuditStore.js', () => ({
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
+vi.mock('./machineSummaries.js', () => ({ listMachineSummariesOnD1: mocks.listMachineSummariesOnD1 }));
+vi.mock('./agentPresence.js', () => ({ listPresenceOnD1: mocks.listPresenceOnD1 }));
 vi.mock('./securityPermissions.js', () => ({
   listSecurityRolesOnD1: mocks.listSecurityRolesOnD1,
   readSecurityPermissionsMatrixOnD1: mocks.readSecurityPermissionsMatrixOnD1,
@@ -149,6 +151,8 @@ describe('D1 identity self-service routes', () => {
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
     mocks.appendOperatorAuditEventOnD1.mockResolvedValue({ eventId: 'event-1' });
     mocks.findAuthSessionRecordByToken.mockResolvedValue({ reauth_expires_at_utc: '2099-01-01T00:00:00.000Z' });
+    mocks.listMachineSummariesOnD1.mockResolvedValue([]);
+    mocks.listPresenceOnD1.mockResolvedValue([]);
     mocks.listSecurityRolesOnD1.mockReturnValue([{ role: 'viewer' }]);
     mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({ rows: [] });
     mocks.readPermissionsForRoleOnD1.mockReturnValue(['read']);
@@ -178,6 +182,24 @@ describe('D1 identity self-service routes', () => {
     const updated = await handleIdentity(request('/v1/rollout/validation-gates', 'POST', payload), db);
     expect(updated?.status).toBe(201);
     expect(mocks.upsertRolloutValidationReportOnD1).toHaveBeenCalledWith(db, payload, user.user_id);
+  });
+
+  it('builds node snapshots from D1 machine summaries and presence', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.listMachineSummariesOnD1.mockResolvedValue([{
+      machineId: 'machine-1', reportedAtUtc: new Date().toISOString(),
+      agentRunning: true, dbMigrationFailed: false, userSessionConnected: true,
+      activityDetected: true, deepWorkActive: false, localApiAuthReady: true
+    }]);
+    mocks.listPresenceOnD1.mockResolvedValue([{
+      agentId: 'machine-1', configSeq: 4, signatureValidity: true
+    }]);
+    const response = await handleIdentity(request('/v1/nodes/snapshot'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject([{
+      node_id: 'machine-1', config_seq: 4, signature_valid: true,
+      degradation_state: 'normal', SLO_compliance: 'compliant'
+    }]);
   });
 
   it('returns the deterministic rollout dry-run preview', async () => {
