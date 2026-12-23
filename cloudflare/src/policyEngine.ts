@@ -1,4 +1,4 @@
-import type { D1Database } from './sentReports.js';
+import type { D1Database, D1PreparedStatement } from './sentReports.js';
 import { appendOperatorAuditEventOnD1, incrementAuditMetricOnD1, listDecisionTracesOnD1, readActiveAuditAlertsOnD1 } from './operatorAuditStore.js';
 
 export type PolicyActionType = 'scale_horizontal' | 'restart_pods' | 'traffic_shift';
@@ -158,7 +158,7 @@ async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluati
  if(!Number.isFinite(nowMs))throw new Error('Invalid policy evaluation timestamp');
  const correlation=request.correlation_id??await deterministicUuid(`corr:${request.environment}:${request.service??'all'}:${now}`),kill=request.kill_switch_enabled??true;
  const state=await loadState(db);state.intervention_timestamps=prune(nowMs,state.intervention_timestamps,3600000);
- const triggered:string[]=[],blocked:string[]=[],commands:SignedInterventionCommand[]=[];
+ const triggered:string[]=[],blocked:string[]=[],commands:SignedInterventionCommand[]=[],commandWrites:D1PreparedStatement[]=[];
  const ordered=policies.filter(p=>p.enabled).sort((a,b)=>a.priority-b.priority||a.policy_id.localeCompare(b.policy_id));
  for(const p of ordered){
   if(p.resource_scope.environment!==request.environment||(request.service&&p.resource_scope.service!==request.service)||(p.resource_scope.region&&request.region&&p.resource_scope.region!==request.region))continue;
@@ -196,7 +196,7 @@ async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluati
    const signed=await signPayload(base,privateKeyPem);
    const command:SignedInterventionCommand={...base,signature_input_hash:signed.hash,signature:{algorithm:'Ed25519',key_id:'cp-root-key-01',signature:signed.signature}};
    commands.push(command);triggered.push(p.policy_id);
-   await db.prepare(`INSERT INTO signed_intervention_commands(command_id,policy_id,target_service,action,parameters_json,issued_at,expires_at,state_version,signature_input_hash,signature_json,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(command.command_id,command.policy_id,command.target_service,command.action,JSON.stringify(command.parameters),command.issued_at,command.expires_at,command.state_version,command.signature_input_hash,JSON.stringify(command.signature),JSON.stringify(command)).run();
+   commandWrites.push(db.prepare(`INSERT INTO signed_intervention_commands(command_id,policy_id,target_service,action,parameters_json,issued_at,expires_at,state_version,signature_input_hash,signature_json,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(command.command_id,command.policy_id,command.target_service,command.action,JSON.stringify(command.parameters),command.issued_at,command.expires_at,command.state_version,command.signature_input_hash,JSON.stringify(command)));
    await trace(db,{trace_id:await deterministicUuid(`${p.policy_id}:${now}:intervene`),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc.version,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:true,action_decision:'intervene',action_parameters:params,confidence_score:1,triggered_by:'policy-engine-v1'},privateKeyPem);
    await incrementAuditMetricOnD1(db,'policy_trigger_total',1,{policy_id:p.policy_id});await incrementAuditMetricOnD1(db,'intervention_signed_total',1,{policy_id:p.policy_id});
   }else{
@@ -206,9 +206,14 @@ async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluati
   }
  }
  await incrementAuditMetricOnD1(db,'policy_evaluations_total',ordered.length,{environment:request.environment});
- const updated=await db.prepare(`INSERT INTO policy_engine_runtime_state(state_id,state_json,updated_at_utc) VALUES('current',?,?)
- ON CONFLICT(state_id) DO UPDATE SET state_json=excluded.state_json,updated_at_utc=excluded.updated_at_utc`).bind(JSON.stringify(state),new Date().toISOString()).run();
- if(!updated.success)throw new Error('Policy state persistence failed');
+ // D1 batch is transactional: command issuance and the runtime version/cooldown
+ // snapshot commit together, so a failed commit cannot leave a command without
+ // the matching state (or advance state without its command).
+ const stateWrite=db.prepare(`INSERT INTO policy_engine_runtime_state(state_id,state_json,updated_at_utc) VALUES('current',?,?)
+ ON CONFLICT(state_id) DO UPDATE SET state_json=excluded.state_json,updated_at_utc=excluded.updated_at_utc`).bind(JSON.stringify(state),new Date().toISOString());
+ const committed=await db.batch([...commandWrites,stateWrite]);
+ if(committed.length!==commandWrites.length+1||committed.some(result=>!result.success))
+  throw new Error('Policy command and runtime state transaction failed');
  await appendOperatorAuditEventOnD1(db,'policy-engine','policy.evaluate','policy-engine',{environment:request.environment,triggered:triggered.length,blocked:blocked.length});
  return {evaluated_at:now,triggered_policy_ids_in_order:triggered,blocked_policy_ids:blocked,signed_commands:commands,states:state.services};
 }
