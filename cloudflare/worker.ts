@@ -1,5 +1,6 @@
 import { getReportPageByToken, type D1Database } from './src/sentReports.js';
 import { parseDeviceRegistrationRequest, registerDeviceOnD1, linkDeviceOnD1, unlinkDeviceOnD1, issueCredentialForAccount, authenticateAccountSession } from './src/deviceIdentity.js';
+import { handleReports } from './src/reports.js';
 
 interface Env {
   DB: D1Database;
@@ -102,6 +103,18 @@ export default {
         'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet',
         'Cache-Control': 'private, no-store'
       });
+    }
+
+    if (url.pathname.startsWith('/api/reports/')) {
+      try {
+        const reportResponse = await handleReports(request, env);
+        if (reportResponse) return reportResponse;
+      } catch {
+        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store'
+        });
+      }
     }
 
     // Fail closed: no route is advertised as migrated until its auth, validation and store layers
