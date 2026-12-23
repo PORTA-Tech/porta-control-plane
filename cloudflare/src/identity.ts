@@ -1,6 +1,7 @@
 import type { AccountProfile, DeviceProfile } from '@porta/api-contracts';
 import { listDailyStatsForAccountOnD1 } from './dailyStats.js';
 import { listDigestLogEntriesOnD1 } from './digestLogs.js';
+import { readGrowthSummary, readGrowthSeries, readGrowthCohorts, readGrowthUserJourney } from './growthReadService.js';
 import { listUptimeSamplesOnD1 } from './machineUptime.js';
 import { listJoinedMachineActionEventsForMachineOnD1, listRecentJoinedMachineActionEventsOnD1 } from './fleetReadModels.js';
 import { findAuthUserRecordByUserId, updateAuthUserRecord } from './authUsers.js';
@@ -266,6 +267,91 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
     if (!machineId) return json({ error: 'machineId is required' }, 400);
     const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
     return json(await listJoinedMachineActionEventsForMachineOnD1(db, machineId, Number.isFinite(parsedLimit) ? parsedLimit : 100));
+  }
+  if (url.pathname === '/v1/growth/summary' && method === 'GET') {
+    const raw = url.searchParams.get('window_days')?.trim() ?? '';
+    const parsed = raw ? Number.parseInt(raw, 10) : undefined;
+    if (raw && (!Number.isInteger(parsed) || (parsed ?? 0) <= 0)) return json({ error: 'window_days must be a positive integer' }, 400);
+    const summary = await readGrowthSummary(db, parsed);
+    return json({
+      timezone: summary.timezone, generated_at_utc: summary.generatedAtUtc,
+      window_start_utc: summary.windowStartUtc, window_end_utc: summary.windowEndUtc,
+      total_registered_users: summary.totalRegisteredUsers, new_registered_users: summary.newRegisteredUsers,
+      activated_users: summary.activatedUsers, activation_rate_pct: summary.activationRatePct,
+      retention_rate_d1_pct: summary.retentionRateD1Pct, retention_rate_d7_pct: summary.retentionRateD7Pct,
+      retention_rate_d30_pct: summary.retentionRateD30Pct, churn_rate_d1_pct: summary.churnRateD1Pct,
+      churn_rate_d7_pct: summary.churnRateD7Pct, churn_rate_d30_pct: summary.churnRateD30Pct,
+      total_installs: summary.totalInstalls, reporting_machines_48h: summary.reportingMachines48h,
+      linked_machines: summary.linkedMachines, unlinked_machines: summary.unlinkedMachines,
+      install_to_registration_rate_pct: summary.installToRegistrationRatePct
+    });
+  }
+  if (url.pathname === '/v1/growth/series' && method === 'GET') {
+    const metric = url.searchParams.get('metric')?.trim() ?? '';
+    if (!['registrations', 'activations', 'active_users', 'installs'].includes(metric)) {
+      return json({ error: 'metric must be one of registrations, activations, active_users, installs' }, 400);
+    }
+    const interval = url.searchParams.get('interval')?.trim() ?? '';
+    if (interval && !['day', 'week', 'month'].includes(interval)) return json({ error: 'interval must be one of day, week, month' }, 400);
+    const from = url.searchParams.get('from')?.trim() ?? '';
+    const to = url.searchParams.get('to')?.trim() ?? '';
+    if (from && !Number.isFinite(Date.parse(from))) return json({ error: 'from must be a valid date-time' }, 400);
+    if (to && !Number.isFinite(Date.parse(to))) return json({ error: 'to must be a valid date-time' }, 400);
+    const series = await readGrowthSeries(db, {
+      metric: metric as 'registrations' | 'activations' | 'active_users' | 'installs',
+      interval: (interval || null) as 'day' | 'week' | 'month' | null,
+      from: from || null, to: to || null
+    });
+    if (!series) return json({ error: 'from must be before or equal to to' }, 400);
+    return json({
+      metric: series.metric, interval: series.interval, timezone: series.timezone,
+      points: series.points.map(point => ({
+        bucket_start_utc: point.bucketStartUtc, bucket_end_utc: point.bucketEndUtc, value: point.value
+      }))
+    });
+  }
+  if (url.pathname === '/v1/growth/cohorts' && method === 'GET') {
+    const rawLimit = url.searchParams.get('limit')?.trim() ?? '';
+    const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+    if (rawLimit && (!Number.isInteger(limit) || (limit ?? 0) <= 0)) return json({ error: 'limit must be a positive integer' }, 400);
+    const fromDate = url.searchParams.get('from')?.trim() ?? '';
+    const toDate = url.searchParams.get('to')?.trim() ?? '';
+    const validDate = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value + 'T00:00:00.000Z'));
+    if (fromDate && !validDate(fromDate)) return json({ error: 'from must be a valid date' }, 400);
+    if (toDate && !validDate(toDate)) return json({ error: 'to must be a valid date' }, 400);
+    const cohorts = await readGrowthCohorts(db, {
+      ...(fromDate ? { fromDate } : {}), ...(toDate ? { toDate } : {}), ...(limit !== undefined ? { limit } : {})
+    });
+    return json({
+      timezone: cohorts.timezone,
+      rows: cohorts.rows.map(row => ({
+        cohort_date: row.cohortDate, registered_users: row.registeredUsers, activated_users: row.activatedUsers,
+        windows: row.windows.map(window => ({
+          day: window.day, eligible_users: window.eligibleUsers, retained_users: window.retainedUsers,
+          retention_rate_pct: window.retentionRatePct, churned_users: window.churnedUsers, churn_rate_pct: window.churnRatePct
+        }))
+      }))
+    });
+  }
+  const growthJourneyMatch = /^\/v1\/growth\/users\/([^/]+)\/journey$/.exec(url.pathname);
+  if (growthJourneyMatch && method === 'GET') {
+    const accountId = decodeURIComponent(growthJourneyMatch[1] ?? '').trim();
+    if (!accountId) return json({ error: 'accountId is required' }, 400);
+    const journey = await readGrowthUserJourney(db, accountId);
+    if (!journey) return json({ error: 'growth user not found' }, 404);
+    return json({
+      account_id: journey.accountId, user_id: journey.userId, source: journey.source,
+      registration_at_utc: journey.registrationAtUtc ?? null, activation_at_utc: journey.activationAtUtc ?? null,
+      events: journey.events.map(event => ({
+        event_type: event.eventType, occurred_at_utc: event.occurredAtUtc,
+        ...(event.activityDate ? { activity_date: event.activityDate } : {}),
+        ...(event.deviceId !== undefined ? { device_id: event.deviceId ?? null } : {}),
+        ...(event.orgId !== undefined ? { org_id: event.orgId ?? null } : {}),
+        ...(event.machineId !== undefined ? { machine_id: event.machineId ?? null } : {}),
+        ...(event.metadata ? { metadata: event.metadata } : {})
+      })),
+      active_days: journey.activeDays
+    });
   }
   if (url.pathname === '/v1/digest/log' && method === 'GET') {
     if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
