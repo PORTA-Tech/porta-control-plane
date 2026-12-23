@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1, applySignedConfigOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
-  const batch = vi.fn(async (statements: unknown[]) => statements.map(() => ({ meta: { changes: 1 } })));
+  const batch = vi.fn(async (statements: unknown[]) => statements.map(() => ({ success: true, meta: { changes: 1 } })));
   const all = vi.fn(async () => ({ results: [] as Array<Record<string, unknown>> }));
   const first = vi.fn(async () => ({ queued: 4, delivered: 3, pending: 1 }));
   const run = vi.fn(async () => ({ meta: { changes: 1 } }));
@@ -46,6 +46,25 @@ describe('D1 operator audit and outbox', () => {
     await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: true });
     all.mockResolvedValue({ results: [{ record_json: JSON.stringify({ ...unsigned, hash: 'tampered' }) }] });
     await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: false, index: 0, reason: 'hash_mismatch' });
+  });
+
+  it('verifies and atomically applies an Ed25519-signed config envelope', async () => {
+    const { db, batch, first, all } = database();
+    first.mockResolvedValue(null);
+    all.mockResolvedValue({ results: [] });
+    const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+    const unsigned = {
+      configVersion: '1.2.0', configSeq: 1, issuedAt: '2026-12-23T08:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z', issuerId: 'control-plane',
+      payload: { enabled: true }, signatureAlgorithm: 'ed25519'
+    };
+    const signature = sign(null, Buffer.from(JSON.stringify(unsigned)), privateKey).toString('base64');
+    const publicKeyPem = publicKey.export({ format: 'pem', type: 'spki' }).toString();
+    await expect(applySignedConfigOnD1(db, { ...unsigned, signature }, 'operator-1', {
+      CONTROL_PLANE_PUBLIC_KEY_PEM: publicKeyPem
+    })).resolves.toEqual({ applied: true });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(2);
   });
 
   it('appends a hashed configuration ledger record to D1', async () => {
