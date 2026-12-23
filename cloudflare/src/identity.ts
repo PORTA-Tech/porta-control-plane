@@ -418,11 +418,11 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     return json(await readAuditMetricsOnD1(db));
   }
   if (url.pathname === '/v1/audit/decision-traces' && method === 'GET') {
-    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
-      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    if (!['auditor', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'auditor', user_role: effectiveRole }, 403);
     }
     const rawLimit = Number(url.searchParams.get('limit') ?? 200);
-    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(10000, Math.trunc(rawLimit))) : 200;
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(5000, Math.trunc(rawLimit))) : 200;
     return json(await listDecisionTracesOnD1(db, limit));
   }
   if (url.pathname === '/v1/audit/replay/verify' && method === 'POST') {
