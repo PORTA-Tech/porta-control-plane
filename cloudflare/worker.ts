@@ -13,6 +13,7 @@ import { getKnownCategories, queueUnknownCategories } from './src/appCategoryLab
 import { hasTrustworthySummaryActivity, recordMachineInstalledOnD1, recordActiveDayAndMaybeActivateOnD1 } from './src/growthActivity.js';
 import { runAppCategoryCategorizationOnD1 } from './src/appCategoryWorker.js';
 import { buildNarrativeLineOnD1, isNarrativeKind } from './src/narrative.js';
+import { handleWeeklyDigest } from './src/weeklyDigest.js';
 
 interface Env {
   DB: D1Database;
@@ -62,6 +63,8 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
+    const weeklyDigestResponse = await handleWeeklyDigest(request, env);
+    if (weeklyDigestResponse) return weeklyDigestResponse;
 
     if (url.pathname.startsWith('/api/auth/')) {
       try {
