@@ -29,6 +29,7 @@ interface Env {
   AUTH_ALLOW_SELF_REGISTER_ADMIN?: string;
   AUTH_REQUIRE_SIGNUP_CODE?: string;
   AUTH_ACCESS_CODE_TTL_MINUTES?: string;
+  CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -401,7 +402,7 @@ export default {
 
     if (url.pathname.startsWith('/v1/')) {
       try {
-        const identityResponse = await handleIdentity(request, env.DB);
+        const identityResponse = await handleIdentity(request, env.DB, env);
         if (identityResponse) return response(identityResponse.body, identityResponse.status, identityResponse.headers);
       } catch {
         return response(JSON.stringify({ error_code: 'INTERNAL_ERROR', message: 'Service temporarily unavailable' }), 503, {
