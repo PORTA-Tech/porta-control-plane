@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   resolveAssignedRoleForUserOnD1: vi.fn(),
   listOperatorAuditEventsOnD1: vi.fn(), getAuditOutboxStatusOnD1: vi.fn(), dispatchAuditOutboxOnD1: vi.fn(),
   listRecentDeviceCredentialIssuancesOnD1: vi.fn(), listSecurityEventsOnD1: vi.fn(),
+  readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -56,6 +57,8 @@ vi.mock('./operatorAuditStore.js', () => ({
   dispatchAuditOutboxOnD1: mocks.dispatchAuditOutboxOnD1,
   listRecentDeviceCredentialIssuancesOnD1: mocks.listRecentDeviceCredentialIssuancesOnD1,
   listSecurityEventsOnD1: mocks.listSecurityEventsOnD1,
+  readSensitivePolicyOnD1: mocks.readSensitivePolicyOnD1,
+  updateSensitivePolicyOnD1: mocks.updateSensitivePolicyOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
@@ -98,6 +101,8 @@ describe('D1 identity self-service routes', () => {
     mocks.dispatchAuditOutboxOnD1.mockResolvedValue({ scanned: 1, delivered: 1, skipped: 0, failed: 0 });
     mocks.listRecentDeviceCredentialIssuancesOnD1.mockResolvedValue([]);
     mocks.listSecurityEventsOnD1.mockResolvedValue([]);
+    mocks.readSensitivePolicyOnD1.mockResolvedValue({ reauth_window_minutes: 10 });
+    mocks.updateSensitivePolicyOnD1.mockResolvedValue({ reauth_window_minutes: 15 });
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
@@ -152,6 +157,20 @@ describe('D1 identity self-service routes', () => {
     const response = await handleIdentity(request('/v1/audit/events'), db);
     expect(response?.status).toBe(403);
     expect(mocks.listOperatorAuditEventsOnD1).not.toHaveBeenCalled();
+  });
+
+  it('reads sensitive policy for auditors and requires recent re-auth for admin updates', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('auditor');
+    const read = await handleIdentity(request('/v1/security/sensitive-policy'), db);
+    expect(read?.status).toBe(200);
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    const update = await handleIdentity(request('/v1/security/sensitive-policy/update', 'POST', {
+      reauth_window_minutes: 15, require_2fa_override: true
+    }), db);
+    expect(update?.status).toBe(200);
+    expect(mocks.updateSensitivePolicyOnD1).toHaveBeenCalledWith(db, {
+      reauth_window_minutes: 15, require_2fa_override: true
+    });
   });
 
   it('serves security events and device credential issuance logs to auditors', async () => {
