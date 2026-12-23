@@ -1,7 +1,7 @@
 import type { AuthRole } from '../../src/store/authUserStore.js';
 import { createAuthSessionRecord } from './authSessions.js';
 import { findAuthUserRecordByUserId, verifyAuthUserPasswordOnD1 } from './authUsers.js';
-import { getAccount, upsertAccount } from './identityStores.js';
+import { getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
 import type { D1Database } from './sentReports.js';
 
 interface AuthEnv {
@@ -44,7 +44,8 @@ async function materializeAccount(db: D1Database, user: {
   avatar_url?: string;
   auth_provider?: string | null;
 }): Promise<string> {
-  const existing = await getAccount(db, user.account_id);
+  const existingById = await getAccount(db, user.account_id);
+  const existing = existingById ?? await getAccountByPrimaryEmail(db, user.user_id);
   const now = new Date().toISOString();
   const account = {
     accountId: existing?.accountId ?? user.account_id,
