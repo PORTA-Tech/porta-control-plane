@@ -21,6 +21,7 @@ import { findAuthUserRecordByUserId } from './src/authUsers.js';
 import { getAccount } from './src/identityStores.js';
 import { resolveAssignedRoleForUserOnD1 } from './src/rbacStore.js';
 import { evaluateSLOGatesOnD1, type SLOMetricsOnD1 } from './src/sloEvaluator.js';
+import { evaluateCohortsOnD1 } from './src/cohortEvaluation.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
@@ -454,6 +455,27 @@ export default {
         });
       } catch {
         return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    if (url.pathname === '/v1/cohorts/evaluate' && method === 'GET') {
+      let operatorId: string | null = null;
+      try { operatorId = await authorizeOperator(request, env, ['viewer', 'operator', 'admin']); } catch { operatorId = null; }
+      if (!operatorId) return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      try {
+        const result = await evaluateCohortsOnD1(env.DB, {
+          ...(url.searchParams.get('window') ? { window: url.searchParams.get('window')! } : {}),
+          ...(url.searchParams.get('baseline_cohort_id') ? { baselineCohortId: url.searchParams.get('baseline_cohort_id')! } :
+            url.searchParams.get('baselineCohortId') ? { baselineCohortId: url.searchParams.get('baselineCohortId')! } : {}),
+          actorId: operatorId
+        }, env as unknown as Record<string, unknown>);
+        return response(JSON.stringify(result), 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      } catch {
+        return response(JSON.stringify({ error: 'Cohort evaluation unavailable' }), 503, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
       }
