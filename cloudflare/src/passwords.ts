@@ -45,8 +45,8 @@ export async function verifyPasswordScryptV1(passwordHash: string, password: str
   if (!password || typeof passwordHash !== 'string') return false;
   const parts = passwordHash.split(':');
   if (parts.length !== 2) return false;
-  const salt = fromHex(parts[0]);
-  const expected = fromHex(parts[1]);
+  const salt = fromHex(parts[0] ?? '');
+  const expected = fromHex(parts[1] ?? '');
   if (!salt || salt.length !== SALT_BYTES || !expected || expected.length !== KEY_BYTES) return false;
 
   const actual = await scrypt(
@@ -61,7 +61,7 @@ export async function verifyPasswordScryptV1(passwordHash: string, password: str
 
   // Compare every byte so the first differing position does not shorten work.
   let difference = 0;
-  for (let i = 0; i < expected.length; i++) difference |= actual[i] ^ expected[i];
+  for (let i = 0; i < expected.length; i++) difference |= (actual[i] ?? 0) ^ (expected[i] ?? 0);
   return difference === 0;
 }
 
