@@ -290,7 +290,17 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
         !Number.isFinite(expiry) || expiry <= Date.now()) {
       return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
     }
-    if (session.role !== 'admin') return json({ error_code: 'RBAC_DENIED', message: 'Admin role required.' }, 403);
+    const adminUser = await findAuthUserRecordByUserId(env.DB, session.user_id);
+    if (!adminUser || adminUser.status !== 'active' || adminUser.role !== 'admin') {
+      return json({ error_code: 'RBAC_DENIED', message: 'Admin role required.' }, 403);
+    }
+    if (session.role !== adminUser.role || session.display_name !== adminUser.display_name) {
+      await updateAuthSessionRecord(env.DB, {
+        session_id: session.session_id, role: adminUser.role,
+        display_name: adminUser.display_name, avatar_url: adminUser.avatar_url ?? null,
+        auth_provider: adminUser.auth_provider ?? null, updated_at_utc: new Date().toISOString()
+      });
+    }
     if (url.pathname === '/api/auth/admin/signup-code' && method === 'POST') {
       let payload: Record<string, unknown> = {};
       try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>; } catch { payload = {}; }
