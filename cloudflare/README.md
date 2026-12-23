@@ -59,7 +59,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/device/link-account`
 - `POST /api/device/unlink-account`
 - `POST /api/device/issue-credential`
-- `POST /api/agent/daily-stats` for D1 daily-stat upserts (history recomputation still outstanding)
+- `POST /api/agent/daily-stats` for D1 daily-stat upserts and best-effort user-history recomputation
 - `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
 - `POST /api/agent/machine-summary` for validated machine inventory and D1 summary upsert (partial port: account activation/growth and uptime sampling remain outstanding)
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
@@ -152,4 +152,11 @@ The Worker now exposes `POST /api/agent/heartbeat` and `POST /api/agent/telemetr
 
 The Worker now exposes `POST /api/agent/daily-stats`. It preserves the existing account/date validation, computes focus percentage and focus score from the agent payload, stores coarse app labels and label-target counts as JSON, and retains previously stored goal/midday-answer values when a later upload omits them. Goal text is trimmed and capped; midday answers are restricted to the existing closed set.
 
-The D1 upsert is covered by unit tests. The original endpoint also recomputes `user_history` after each successful write; that recomputation and the history read APIs remain outstanding, so this endpoint is not yet full parity.
+The D1 upsert and user-history recomputation are covered by unit tests. The history read APIs and full parity for optional fields remain outstanding, so this endpoint is not yet full parity.
+
+
+### User-history recomputation (partial)
+
+After a daily-stats write, the Worker now recomputes the account's `user_history` row from D1 daily stats. It ports the source calculations for consecutive qualifying-day streak, focus trend, 30-day averages, all-time bests, day-of-week averages, weak hour, strong focus window, and average focus-episode duration. As in the source service, a history refresh failure does not reject an otherwise successful daily-stats upload.
+
+The D1 recomputation has unit coverage. The history read APIs and comparison/parity tests against a populated production snapshot are still required.
