@@ -12,6 +12,10 @@ interface Env {
   AUTH_SESSION_TTL_MINUTES?: string;
   AUTH_REFRESH_TTL_MINUTES?: string;
   AUTH_REAUTH_TTL_MINUTES?: string;
+  AUTH_ALLOW_SELF_REGISTER?: string;
+  AUTH_ALLOW_SELF_REGISTER_ADMIN?: string;
+  AUTH_REQUIRE_SIGNUP_CODE?: string;
+  AUTH_ACCESS_CODE_TTL_MINUTES?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
