@@ -135,6 +135,7 @@ describe('D1 identity self-service routes', () => {
     mocks.readConfigLedgerOnD1.mockResolvedValue([{ configSeq: 1, hash: 'hash-1' }]);
     mocks.getConfigRuntimeStateOnD1.mockResolvedValue({ currentConfigSeq: 1, currentConfigVersion: '1.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z' });
     mocks.verifyConfigLedgerIntegrityOnD1.mockResolvedValue({ ok: true });
+    mocks.verifyConfigLedgerIntegrityOnD1.mockResolvedValue({ ok: true });
     mocks.applySignedConfigOnD1.mockResolvedValue({ applied: true });
     mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'IDLE', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
     mocks.listRolloutTransitionsOnD1.mockResolvedValue([]);
