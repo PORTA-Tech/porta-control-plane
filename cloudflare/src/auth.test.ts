@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   verifyAuthUserPasswordOnD1: vi.fn(),
   updateAuthUserRecord: vi.fn(),
   updateAuthUserPasswordRecord: vi.fn(),
+  ensureAuthAccountIdentity: vi.fn(),
   getAccount: vi.fn(),
   getAccountByPrimaryEmail: vi.fn(),
   upsertAccount: vi.fn()
@@ -39,6 +40,7 @@ vi.mock('./authUsers.js', () => ({
 }));
 vi.mock('./passwords.js', () => ({ hashPasswordScryptV1: vi.fn(async () => 'new-scrypt-hash') }));
 vi.mock('./identityStores.js', () => ({
+  ensureAuthAccountIdentity: mocks.ensureAuthAccountIdentity,
   getAccount: mocks.getAccount,
   getAccountByPrimaryEmail: mocks.getAccountByPrimaryEmail,
   upsertAccount: mocks.upsertAccount
@@ -82,6 +84,7 @@ describe('D1 login route', () => {
     accessCodeMocks.consumeSignupCode.mockResolvedValue({ ok: true });
     accessCodeMocks.createAccessCode.mockResolvedValue({ code: '123456', expires_at_utc: '2099-01-01T00:00:00.000Z' });
     accessCodeMocks.listActiveAccessCodes.mockResolvedValue([]);
+    mocks.ensureAuthAccountIdentity.mockResolvedValue(undefined);
     mocks.getAccount.mockResolvedValue({
       accountId: 'account-123', primaryEmail: user.user_id, displayName: 'Person',
       emailVerified: true, status: 'active', authProvider: 'local',
