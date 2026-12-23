@@ -82,8 +82,9 @@ async function loadState(db:D1Database):Promise<RuntimeState>{
  if(row){try{return JSON.parse(row.state_json) as RuntimeState;}catch{throw new Error('Policy runtime state is corrupt');}}
  return {services:{'prod/payments-api':{replicas:8,last_scale_time:null,last_policy_trigger:null,trigger_count_last_hour:0,version:0},'prod/checkout-api':{replicas:12,last_scale_time:null,last_policy_trigger:null,trigger_count_last_hour:0,version:0}},policies:{},intervention_timestamps:[],scale_events:{},traffic_shift_events:{}};
 }
-async function trace(db:D1Database,input:Record<string,unknown>){
- const signatureJson=JSON.stringify({algorithm:'Ed25519',key_id:'cp-root-key-01',signature:''});
+async function trace(db:D1Database,input:Record<string,unknown>,privateKeyPem:string){
+ const signed=await signPayload(input,privateKeyPem);
+ const signatureJson=JSON.stringify({algorithm:'Ed25519',key_id:'cp-root-key-01',signature:signed.signature});
  await db.prepare(`INSERT OR IGNORE INTO audit_decision_traces
  (trace_id,correlation_id,timestamp,policy_id,state_version,target_service,metrics_snapshot_json,condition_result,action_decision,action_parameters_json,confidence_score,triggered_by,signature_json)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(input.trace_id,input.correlation_id,input.timestamp,input.policy_id,input.state_version,input.target_service,JSON.stringify(input.metrics_snapshot),input.condition_result?1:0,input.action_decision,JSON.stringify(input.action_parameters),input.confidence_score,input.triggered_by,signatureJson).run();
@@ -132,11 +133,11 @@ export async function evaluatePolicyEngineOnD1(db:D1Database,request:PolicyEvalu
    const command:SignedInterventionCommand={...base,signature_input_hash:signed.hash,signature:{algorithm:'Ed25519',key_id:'cp-root-key-01',signature:signed.signature}};
    commands.push(command);triggered.push(p.policy_id);
    await db.prepare(`INSERT INTO signed_intervention_commands(command_id,policy_id,target_service,action,parameters_json,issued_at,expires_at,state_version,signature_input_hash,signature_json,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(command.command_id,command.policy_id,command.target_service,command.action,JSON.stringify(command.parameters),command.issued_at,command.expires_at,command.state_version,command.signature_input_hash,JSON.stringify(command.signature),JSON.stringify(command)).run();
-   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc.version,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:true,action_decision:'intervene',action_parameters:params,confidence_score:1,triggered_by:'policy-engine-v1'});
+   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc.version,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:true,action_decision:'intervene',action_parameters:params,confidence_score:1,triggered_by:'policy-engine-v1'},privateKeyPem);
    await incrementAuditMetricOnD1(db,'policy_trigger_total',1,{policy_id:p.policy_id});await incrementAuditMetricOnD1(db,'intervention_signed_total',1,{policy_id:p.policy_id});
   }else{
    blocked.push(p.policy_id);
-   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc?.version??0,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:condition,action_decision:decision,action_parameters:{reason},confidence_score:condition?1:0,triggered_by:'policy-engine-v1'});
+   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc?.version??0,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:condition,action_decision:decision,action_parameters:{reason},confidence_score:condition?1:0,triggered_by:'policy-engine-v1'},privateKeyPem);
    if(decision==='cooldown')await incrementAuditMetricOnD1(db,'policy_cooldown_active_total',1,{policy_id:p.policy_id});
   }
  }
