@@ -111,6 +111,31 @@ export async function registerDeviceOnD1(input: {
 }
 
 
+async function stableConsentId(scope:string,accountId:string,deviceId:string|null,orgId:string|null):Promise<string>{
+ const raw=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(`porta-consent:${scope}:${accountId}:${deviceId??''}:${orgId??''}`)));
+ const hex=Array.from(raw.slice(0,16),b=>b.toString(16).padStart(2,'0')).join('').split('');
+ hex[12]='4'; hex[16]=((parseInt(hex[16]!,16)&3)|8).toString(16);
+ const h=hex.join(''); return `${h.slice(0,8)}-${h.slice(8,12)}-${h.slice(12,16)}-${h.slice(16,20)}-${h.slice(20)}`;
+}
+async function syncRegistrationConsent(db:D1Database,p:DeviceRegistrationRequest,profile:DeviceProfile,timestamp:string):Promise<void>{
+ const state=p.deviceCaptureConsentState??null;
+ const version=p.deviceCaptureConsentVersion?.trim()??'';
+ if(!p.accountId||!p.orgId||profile.currentAccountId!==p.accountId||profile.orgId!==p.orgId||!state||!version) return;
+ const [account,org,memberships]=await Promise.all([getAccount(db,p.accountId),getOrganization(db,p.orgId),listMembershipsForAccount(db,p.accountId)]);
+ if(!account||!org||!memberships.some(m=>m.orgId===p.orgId&&m.status==='active')) return;
+ const records=await listConsentRecordsForAccount(db,p.accountId);
+ const existing=records.filter(x=>x.scope==='device_capture'&&(x.deviceId??null)===p.deviceId&&(x.orgId??null)===p.orgId).sort((a,b)=>Date.parse(b.updatedAt)-Date.parse(a.updatedAt))[0];
+ const raw=p.deviceCaptureConsentedAt?.trim();
+ const parsed=raw?Date.parse(raw):NaN;
+ const consentedAt=Number.isFinite(parsed)?new Date(parsed).toISOString():timestamp;
+ await upsertConsentRecord(db,{
+  consentId:existing?.consentId??await stableConsentId('device_capture',p.accountId,p.deviceId,p.orgId),
+  scope:'device_capture',accountId:p.accountId,deviceId:p.deviceId,orgId:p.orgId,
+  consentVersion:version,consentState:state,telemetryLevel:p.deviceCaptureTelemetryLevel??null,
+  consentedAt,updatedAt:timestamp
+ });
+}
+
 export async function linkDeviceOnD1(db: D1Database, input: {deviceId:string;accountId:string;orgId:string}): Promise<{status:number;body:Record<string,unknown>}> {
   const device=await getDeviceProfile(db,input.deviceId);
   if(!device) return {status:404,body:{error_code:'DEVICE_NOT_FOUND',message:'Device profile was not found.'}};
