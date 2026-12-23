@@ -157,6 +157,17 @@ describe('D1 identity self-service routes', () => {
     mocks.updateAuthUserRecord.mockResolvedValue(user);
   });
 
+  it('returns the deterministic rollout dry-run preview', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'IDLE', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
+    const response = await handleIdentity(request('/v1/rollout/dry-run'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      blast_radius_node_count: 10, cohorts_impacted: ['canary-1'],
+      predicted_slo_impact: { error_rate_delta_pct: 0.08, p99_latency_delta_ms: 14 }
+    });
+  });
+
   it('reads D1 rollout state and permits operator promotion', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
     const state = await handleIdentity(request('/v1/rollout/state'), db);
