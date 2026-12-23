@@ -128,3 +128,68 @@ export async function dispatchAuditOutboxOnD1(db: D1Database, maxRecords = 100):
   }
   return summary;
 }
+
+export interface DeviceCredentialIssuanceView {
+  issuanceId: string; deviceId: string; accountId: string | null; issuedAtUtc: string;
+  source: string; sourceIp: string | null; userAgent: string | null; replacedExisting: boolean;
+}
+export async function listRecentDeviceCredentialIssuancesOnD1(
+  db: D1Database, deviceId: string | null, limit = 200
+): Promise<DeviceCredentialIssuanceView[]> {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(1000, Math.trunc(limit))) : 200;
+  const result = deviceId
+    ? await db.prepare(`SELECT issuance_id, device_id, account_id, issued_at_utc, source, source_ip, user_agent, replaced_existing
+        FROM device_credential_issuances WHERE device_id = ? ORDER BY issued_at_utc DESC LIMIT ?`).bind(deviceId, safeLimit).all<{
+          issuance_id: string; device_id: string; account_id: string | null; issued_at_utc: string;
+          source: string; source_ip: string | null; user_agent: string | null; replaced_existing: number;
+        }>()
+    : await db.prepare(`SELECT issuance_id, device_id, account_id, issued_at_utc, source, source_ip, user_agent, replaced_existing
+        FROM device_credential_issuances ORDER BY issued_at_utc DESC LIMIT ?`).bind(safeLimit).all<{
+          issuance_id: string; device_id: string; account_id: string | null; issued_at_utc: string;
+          source: string; source_ip: string | null; user_agent: string | null; replaced_existing: number;
+        }>();
+  return (result.results ?? []).map(row => ({
+    issuanceId: row.issuance_id, deviceId: row.device_id, accountId: row.account_id,
+    issuedAtUtc: row.issued_at_utc, source: row.source, sourceIp: row.source_ip,
+    userAgent: row.user_agent, replacedExisting: Boolean(row.replaced_existing)
+  }));
+}
+export interface SecurityEventViewOnD1 {
+  timestamp_utc: string; user_id: string | null; role: string | null; attempted_action: string;
+  resource: string | null; scope: string | null; scope_id: string | null;
+  result: 'DENIED' | 'ALLOWED' | 'UNKNOWN'; reason_code: string | null;
+  correlation_id: string | null; trace_id: string | null;
+}
+export async function listSecurityEventsOnD1(
+  db: D1Database, window: '15m' | '1h' | '24h' = '1h'
+): Promise<SecurityEventViewOnD1[]> {
+  const duration = window === '24h' ? 24 * 60 * 60 * 1000 : window === '15m' ? 15 * 60 * 1000 : 60 * 60 * 1000;
+  const now = Date.now(), from = now - duration;
+  const events = await listOperatorAuditEventsOnD1(db, 2000);
+  return events.filter(event => {
+    const timestamp = Date.parse(event.occurredAtUtc);
+    return Number.isFinite(timestamp) && timestamp >= from && timestamp <= now;
+  }).filter(event => /(rbac|access|auth|permission|role|reauth|override)/i.test(event.action))
+    .map(event => {
+      const meta = (event.metadata ?? {}) as Record<string, unknown>;
+      const reason = typeof meta.reason_code === 'string' ? meta.reason_code
+        : typeof meta.reasonCode === 'string' ? meta.reasonCode : null;
+      const raw = typeof meta.result === 'string' ? meta.result.toUpperCase() : '';
+      const result: SecurityEventViewOnD1['result'] = raw === 'DENIED' || raw === 'ALLOWED' || raw === 'UNKNOWN'
+        ? raw : /(denied|forbidden|rejected)/i.test(event.action + ' ' + (reason ?? '')) ? 'DENIED'
+          : /(assign|revoke|allow|updated)/i.test(event.action) ? 'ALLOWED' : 'UNKNOWN';
+      return {
+        timestamp_utc: event.occurredAtUtc,
+        user_id: typeof meta.user_id === 'string' ? meta.user_id : event.actorId,
+        role: typeof meta.role === 'string' ? meta.role : null,
+        attempted_action: typeof meta.attempted_action === 'string' ? meta.attempted_action : event.action,
+        resource: typeof meta.resource === 'string' ? meta.resource : event.target,
+        scope: typeof meta.scope === 'string' ? meta.scope : null,
+        scope_id: typeof meta.scope_id === 'string' ? meta.scope_id : null,
+        result, reason_code: reason,
+        correlation_id: typeof meta.correlation_id === 'string' ? meta.correlation_id
+          : typeof meta.correlationId === 'string' ? meta.correlationId : null,
+        trace_id: typeof meta.trace_id === 'string' ? meta.trace_id : null
+      };
+    }).sort((a, b) => Date.parse(b.timestamp_utc) - Date.parse(a.timestamp_utc));
+}
