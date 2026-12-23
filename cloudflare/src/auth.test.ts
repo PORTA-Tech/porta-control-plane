@@ -303,6 +303,7 @@ describe('D1 login route', () => {
   });
 
   it('restricts access-code administration to admin sessions', async () => {
+    mocks.findAuthUserRecordByUserId.mockResolvedValueOnce({ ...user, role: 'admin' });
     mocks.findAuthSessionRecordByToken.mockResolvedValue({
       session_id: 'admin-session', account_id: 'account-admin', user_id: 'admin@example.com',
       role: 'admin', display_name: 'Admin', session_type: 'access',
