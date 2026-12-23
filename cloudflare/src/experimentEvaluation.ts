@@ -901,7 +901,7 @@ async function maybeEmitVerdictEvents(db: D1Database,runtime: ExperimentRuntime,
       'Stop recommended by evaluator due to strong guardrail violation.',
       verdict.status
     );
-    appendOperatorAuditEvent(actorId, 'experiment.stop_recommended', 'experiment_evaluator', {
+    await appendOperatorAuditEventOnD1(db, actorId, 'experiment.stop_recommended', 'experiment_evaluator', {
       experimentId: runtime.experimentId,
       name: runtime.definition.name,
       verdict: verdict.status
