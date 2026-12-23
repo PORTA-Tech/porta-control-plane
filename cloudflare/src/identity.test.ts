@@ -276,6 +276,14 @@ describe('D1 identity self-service routes', () => {
     expect(mocks.transitionRolloutStateOnD1).toHaveBeenCalledWith(db, 'PROMOTING', user.user_id, 'operator_promote');
   });
 
+  it('allows viewer access to rollout transition history', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.listRolloutTransitionsOnD1.mockResolvedValue([{ from: 'IDLE', to: 'PROMOTING' }]);
+    const response = await handleIdentity(request('/v1/rollout/transitions'), db);
+    expect(response?.status).toBe(200);
+    expect(mocks.listRolloutTransitionsOnD1).toHaveBeenCalledWith(db, 200);
+  });
+
   it('requires operator role plus recent re-authentication for rollout rollback', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
     const denied = await handleIdentity(request('/v1/rollout/rollback', 'POST'), db);
