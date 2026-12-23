@@ -187,7 +187,7 @@ export default {
         if (!saved) return response(JSON.stringify({error:'dateLocal is invalid'}),400,{
           'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
         });
-        await recomputeUserHistoryOnD1(env.DB,accountId);
+        try { await recomputeUserHistoryOnD1(env.DB,accountId); } catch { /* history refresh is best-effort, matching the source service */ }
         return response(JSON.stringify({accepted:true}),202,{
           'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
         });
