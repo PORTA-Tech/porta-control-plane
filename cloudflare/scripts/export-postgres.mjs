@@ -86,7 +86,8 @@ try {
     const stream = createWriteStream(target, { encoding: 'utf8', flags: 'w' });
     const digest = createHash('sha256');
     const cursor = `reporta_export_${table}`;
-    await client.query(`DECLARE ${cursor} NO SCROLL CURSOR FOR SELECT * FROM public."${table}" ORDER BY 1`);
+    const orderBy = primaryKey.length ? primaryKey.map(column => `"${column}"`).join(', ') : '1';
+    await client.query(`DECLARE ${cursor} NO SCROLL CURSOR FOR SELECT * FROM public."${table}" ORDER BY ${orderBy}`);
     let rowCount = 0;
     while (true) {
       const batch = await client.query(`FETCH FORWARD 500 FROM ${cursor}`);
