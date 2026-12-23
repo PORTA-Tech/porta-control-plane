@@ -49,7 +49,7 @@ function canonicalize(value) {
   return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonicalize(item)}`).join(',')}}`;
 }
 function verifySignedPayload(payload, signature, publicKey, label) {
-  if (signature?.algorithm !== 'Ed25519' || typeof signature.signature !== 'string') {
+  if (signature?.algorithm !== 'Ed25519' || signature.key_id !== 'cp-root-key-01' || typeof signature.signature !== 'string') {
     throw new Error(`Invalid Ed25519 signature envelope: ${label}`);
   }
   const hash = createHash('sha256').update(canonicalize(payload)).digest('hex');
