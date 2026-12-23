@@ -158,6 +158,19 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
   return canonical as unknown as MachineSummary;
 }
 
+export async function listMachineSummariesOnD1(db: D1Database): Promise<MachineSummary[]> {
+  const result = await db.prepare(`SELECT payload_json FROM machine_summaries ORDER BY reported_at_utc DESC`).all<{ payload_json: string }>();
+  const summaries: MachineSummary[] = [];
+  for (const row of result.results ?? []) {
+    try {
+      const parsed = JSON.parse(row.payload_json) as unknown;
+      const normalized = normalizeMachineSummary(parsed);
+      if (normalized) summaries.push(normalized);
+    } catch { /* skip corrupt summary rows without exposing stored payloads */ }
+  }
+  return summaries;
+}
+
 export async function saveMachineSummary(db: D1Database, report: MachineSummary): Promise<void> {
   await db.prepare(`INSERT INTO machine_summaries
     (machine_id,machine_name,user_name,reported_at_utc,trust_tier,calibration_stage,capture_context,last_activity_utc,payload_json,updated_at_utc)
