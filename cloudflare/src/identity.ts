@@ -487,9 +487,21 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
         const action = url.searchParams.get('action')?.trim() ?? '';
         const from = Date.parse(url.searchParams.get('from') ?? '');
         const to = Date.parse(url.searchParams.get('to') ?? '');
-        events = events.filter(event => (!actor || event.actorId === actor) && (!action || event.action === action)
-          && (!Number.isFinite(from) || Date.parse(event.occurredAtUtc) >= from)
-          && (!Number.isFinite(to) || Date.parse(event.occurredAtUtc) <= to));
+        const rows = events.map(event => {
+          const metadata = event.metadata ?? {};
+          const read = (key: string): string | undefined => typeof metadata[key] === 'string' ? metadata[key] as string : undefined;
+          return {
+            action: event.action, actor: event.actorId, timestamp: event.occurredAtUtc,
+            cohort: read('cohort') ?? read('cohortId') ?? read('targetCohort') ?? 'n/a',
+            previous_state: read('from') ?? read('fromState') ?? read('previousState') ?? 'n/a',
+            resulting_state: read('to') ?? read('toState') ?? read('resultingState') ?? 'n/a',
+            correlation_id: read('correlation_id') ?? event.eventId
+          };
+        }).filter(row => (!actor || row.actor === actor) && (!action || row.action === action)
+          && (!Number.isFinite(from) || Date.parse(row.timestamp) >= from)
+          && (!Number.isFinite(to) || Date.parse(row.timestamp) <= to))
+          .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+        return json(rows);
       }
       return json(events);
     }
