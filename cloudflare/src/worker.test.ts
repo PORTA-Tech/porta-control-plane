@@ -41,6 +41,23 @@ describe('Cloudflare Worker entry point', () => {
       DB: makeDb(null), PORTA_OPERATOR_KEY: 'shared-secret'
     }, ['operator'])).resolves.toBeNull();
   });
+  it('protects experiment and system-health routes with their operator RBAC gates', async () => {
+    const routes: Array<{ path: string; method: string; body?: string }> = [
+      { path: '/v1/experiments/evaluate', method: 'POST', body: '{}' },
+      { path: '/v1/experiments/events', method: 'GET' },
+      { path: '/v1/experiments/018f9b74-ff6a-7b10-baa1-6f4e77a2d901/stop', method: 'POST', body: '{}' },
+      { path: '/v1/system/health', method: 'GET' },
+      { path: '/v1/system/ui-metrics', method: 'POST', body: '{}' }
+    ];
+    for (const route of routes) {
+      const result = await worker.fetch(new Request('https://staging.example' + route.path, {
+        method: route.method,
+        ...(route.body ? { headers: { 'content-type': 'application/json' }, body: route.body } : {})
+      }), { DB: makeDb(null) });
+      expect(result.status, route.path).toBe(403);
+    }
+  });
+
   it('serves a no-store health response', async () => {
     const result = await worker.fetch(
       new Request('https://staging.example/health'),
