@@ -406,7 +406,7 @@ async function sha256HexOnD1(value: string): Promise<string> {
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 export async function readConfigLedgerOnD1(db: D1Database): Promise<ConfigLedgerRecordOnD1[]> {
-  const result = await db.prepare(`SELECT record_json FROM config_ledger ORDER BY config_seq ASC`).all<{ record_json: string }>();
+  const result = await db.prepare(`SELECT record_json FROM config_ledger ORDER BY rowid ASC`).all<{ record_json: string }>();
   return (result.results ?? []).map(row => JSON.parse(row.record_json) as ConfigLedgerRecordOnD1);
 }
 export async function appendConfigLedgerRecordOnD1(
@@ -419,8 +419,8 @@ export async function appendConfigLedgerRecordOnD1(
     ? input : { ...input, previousHash: inheritedPreviousHash };
   const hash = await sha256HexOnD1(JSON.stringify(normalized));
   const full: ConfigLedgerRecordOnD1 = { ...normalized, hash };
-  await db.prepare(`INSERT INTO config_ledger (config_seq, record_json, hash, applied_at_utc)
-    VALUES (?, ?, ?, ?)`).bind(full.configSeq, JSON.stringify(full), full.hash, full.appliedAtUtc).run();
+  await db.prepare(`INSERT INTO config_ledger (ledger_id, config_seq, record_json, hash, applied_at_utc)
+    VALUES (?, ?, ?, ?, ?)`).bind(crypto.randomUUID(), full.configSeq, JSON.stringify(full), full.hash, full.appliedAtUtc).run();
   return full;
 }
 export async function verifyConfigLedgerIntegrityOnD1(db: D1Database): Promise<ConfigLedgerIntegrityOnD1> {
