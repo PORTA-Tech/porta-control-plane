@@ -104,4 +104,4 @@ A Worker build or a passing health route is not production readiness. Do not swi
 ### Daily digest delivery
 - `POST /api/agent/daily-digest` is now ported with device-auth enforcement, account access checks, Dubai send-window/future-date guards, the production daily email renderer, Ari narrative generation, Resend delivery, account/date atomic send claims, low-activity handling, D1 daily-stat upserts, and user-history recomputation.
 - Duplicate sends are suppressed account-wide while stats refreshes remain independent of email delivery.
-- The scheduled server-side fallback for machines that are offline at send time remains outstanding.
+- The server-side fallback runs at 20:30 UTC from qualifying D1 daily stats for machines that were offline at send time; it checks account-level send state and uses the same atomic claim.
