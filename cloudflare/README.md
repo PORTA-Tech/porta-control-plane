@@ -127,3 +127,6 @@ The Worker now routes `/api/reports/*` through a Cloudflare-compatible handler f
 Staging bindings in `wrangler.jsonc` point report links at the staging Worker hostname. Configure `RESEND_API_KEY` and `ANTHROPIC_API_KEY` as Worker secrets only when ready to test delivery; do not use production keys for an unverified staging deployment. The public report page reads only rows with `send_state='sent'`.
 
 This port still needs parity tests against the existing Express report-controller tests, including sender-invalid reason codes, HTML output snapshots, Resend rejection/crash behaviour, and deletion semantics. Do not send real client reports through staging until those checks pass.
+
+
+The report handler includes the four user-facing report operations (sender, summary, preview, send, plus DELETE) but is still awaiting full controller parity and CI validation. No staging delivery should be enabled until the branch checks pass.
