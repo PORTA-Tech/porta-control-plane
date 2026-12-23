@@ -72,9 +72,9 @@ Do not set PORTA_TLS_CERT_SHA256_PIN for the Cloudflare staging endpoint unless 
 
 The desktop-to-Worker contract to exercise includes:
 - Device identity: POST /api/device/register, /api/device/link-account, /api/device/unlink-account.
-- Agent reporting: POST /api/agent/machine-summary, /api/agent/action-events, /api/agent/daily-stats, /api/agent/daily-digest, /api/agent/weekly-digest, /api/agent/narrative, plus heartbeat/presence/telemetry.
+- Agent reporting: POST /api/agent/machine-summary, /api/agent/action-events, /api/agent/daily-stats, /api/agent/daily-digest, /api/agent/weekly-digest, /api/agent/narrative, /api/agent/heartbeat, GET /api/agent/presence, POST /api/agent/telemetry, GET /api/agent/user-context, and POST /api/agent/categories/resolve.
 - Client reports: GET /api/reports/sender; POST /api/reports/summary, /api/reports/preview, /api/reports/send; DELETE /api/reports/:reportId.
-- Public permanent report page: GET /r/:pageToken (verify actual route in the Worker before test).
+- Public permanent report page: GET /r/:pageToken.
 
 The rehearsal must use a dedicated test account/device and test recipient email. Verify registration and device credential storage, linked-account ownership, a full daily-stat upload, preview/send idempotency, unknown send outcome handling, delete behavior, permanent-link rendering after a Worker restart, and the same frozen HTML before/after import. Then run daily/weekly scheduled jobs with duplicate and failure cases. Record response status, latency, and non-sensitive correlation IDs only.
 
