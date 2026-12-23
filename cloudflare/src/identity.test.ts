@@ -240,7 +240,7 @@ describe('D1 identity self-service routes', () => {
     expect(response?.status).toBe(200);
     await expect(response?.json()).resolves.toMatchObject({
       config_seq: 2, signature_validity: true, hash_fingerprint: 'h2',
-      full_diff_from_previous: { modified_keys: ['x'] }, integrity_status: 'verified'
+      full_diff_from_previous: { modified_keys: ['x'] }, integrity_status: 'verified', ledger_integrity: { ok: true }
     });
   });
 
