@@ -52,6 +52,27 @@ async function recordOperatorAccessDenial(
   } catch { /* audit failure must not turn a denial into an authorization success */ }
 }
 
+function flattenConfigPayload(payload: Record<string, unknown>, prefix = ''): Map<string, unknown> {
+  const flat = new Map<string, unknown>();
+  for (const [key, value] of Object.entries(payload)) {
+    const path = prefix ? prefix + '.' + key : key;
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+      for (const [nestedKey, nestedValue] of flattenConfigPayload(value as Record<string, unknown>, path)) flat.set(nestedKey, nestedValue);
+    } else flat.set(path, value);
+  }
+  return flat;
+}
+function diffConfigPayloads(current: Record<string, unknown>, target: Record<string, unknown>) {
+  const currentFlat = flattenConfigPayload(current), targetFlat = flattenConfigPayload(target);
+  const added: string[] = [], modified: string[] = [], removed: string[] = [];
+  for (const key of new Set([...currentFlat.keys(), ...targetFlat.keys()])) {
+    if (!currentFlat.has(key)) added.push(key);
+    else if (!targetFlat.has(key)) removed.push(key);
+    else if (JSON.stringify(currentFlat.get(key)) !== JSON.stringify(targetFlat.get(key))) modified.push(key);
+  }
+  return { added_keys: added.sort(), modified_keys: modified.sort(), removed_keys: removed.sort() };
+}
+
 function parseBearer(request: Request): string | null {
   const value = request.headers.get('authorization') ?? '';
   const match = /^Bearer\s+(.+)$/i.exec(value);
@@ -79,6 +100,39 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/config/current' && method === 'GET') {
+    if (!['operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    const ledger = await readConfigLedgerOnD1(db);
+    const current = ledger.at(-1);
+    return json({
+      configSeq: current?.configSeq ?? 0,
+      configVersion: current?.configVersion ?? '',
+      appliedAtUtc: current?.appliedAtUtc ?? null
+    });
+  }
+  if (url.pathname === '/v1/config/diff-preview' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    const ledger = await readConfigLedgerOnD1(db);
+    const current = ledger.at(-1);
+    const requestedSeq = Number(url.searchParams.get('targetConfigSeq'));
+    const target = Number.isInteger(requestedSeq) && url.searchParams.has('targetConfigSeq')
+      ? ledger.find(item => item.configSeq === requestedSeq)
+      : [...ledger].reverse().find(item => item.configSeq !== current?.configSeq) ?? current;
+    const currentPayload = current?.payload && typeof current.payload === 'object'
+      ? current.payload as Record<string, unknown> : {};
+    const targetPayload = target?.payload && typeof target.payload === 'object'
+      ? target.payload as Record<string, unknown> : currentPayload;
+    return json({
+      current_config_seq: current?.configSeq ?? 0,
+      target_config_seq: target?.configSeq ?? current?.configSeq ?? 0,
+      ...diffConfigPayloads(currentPayload, targetPayload),
+      hash_fingerprint: target?.hash ?? ''
+    });
+  }
   if (url.pathname === '/v1/config/ledger' && method === 'GET') {
     if (!['operator', 'admin'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
