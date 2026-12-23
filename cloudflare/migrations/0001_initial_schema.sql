@@ -502,3 +502,14 @@ CREATE TABLE IF NOT EXISTS weekly_digest_claims (
   failure_reason TEXT NULL,
   PRIMARY KEY (account_id, week_end_local)
 );
+
+CREATE TABLE IF NOT EXISTS daily_digest_claims (
+  account_id TEXT NOT NULL,
+  date_local TEXT NOT NULL,
+  machine_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','sent','failed')),
+  claimed_at_utc TEXT NOT NULL,
+  sent_at_utc TEXT NULL,
+  failure_reason TEXT NULL,
+  PRIMARY KEY (account_id, date_local)
+);
