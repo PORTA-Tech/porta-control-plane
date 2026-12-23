@@ -34,13 +34,13 @@ export async function readAdapterControlsOnD1(db: D1Database): Promise<AdapterCo
     return { ...DEFAULT_ADAPTER_CONTROLS_ON_D1, allowedCohorts: [...DEFAULT_ADAPTER_CONTROLS_ON_D1.allowedCohorts] };
   }
 }
-export async function writeAdapterControlsOnD1(db: D1Database, controls: AdapterControlsOnD1, actorId: string): Promise<void> {
+export async function writeAdapterControlsOnD1(db: D1Database, controls: AdapterControlsOnD1, actorId: string, emitAudit = true): Promise<void> {
   if (!validControls(controls)) throw new Error('Invalid adapter controls');
   const updatedAtUtc = new Date().toISOString();
   await db.prepare(`INSERT INTO adapter_runtime_state(state_id,controls_json,updated_at_utc)
     VALUES('current',?,?) ON CONFLICT(state_id) DO UPDATE SET controls_json=excluded.controls_json,updated_at_utc=excluded.updated_at_utc`)
     .bind(JSON.stringify(controls), updatedAtUtc).run();
-  await appendOperatorAuditEventOnD1(db, actorId, 'adapter.controls_updated', 'adapter_controls', {
+  if (emitAudit) await appendOperatorAuditEventOnD1(db, actorId, 'adapter.controls_updated', 'adapter_controls', {
     featureAdapterEnabled: controls.featureAdapterEnabled, allowedCohorts: controls.allowedCohorts.join(','),
     rateLimit: controls.rateLimit, circuitBreakerThreshold: controls.circuitBreakerThreshold,
     schemaVersion: controls.schemaVersion
