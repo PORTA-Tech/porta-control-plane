@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1, getRolloutRuntimeStateOnD1, listRolloutTransitionsOnD1, transitionRolloutStateOnD1, clearExpiredRolloutCooldownOnD1, readRolloutValidationReportOnD1, upsertRolloutValidationReportOnD1, RolloutValidationErrorOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1, getRolloutRuntimeStateOnD1, listRolloutTransitionsOnD1, transitionRolloutStateOnD1, clearExpiredRolloutCooldownOnD1, readRolloutValidationReportOnD1, upsertRolloutValidationReportOnD1, RolloutValidationErrorOnD1, verifyConfigLedgerIntegrityOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -234,6 +234,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     }
     const ledger = await readConfigLedgerOnD1(db);
     const state = await getConfigRuntimeStateOnD1(db);
+    const ledgerIntegrity = await verifyConfigLedgerIntegrityOnD1(db);
     const current = ledger.find(item => item.configSeq === state.currentConfigSeq);
     const previous = state.previousConfigSeq === undefined || state.previousConfigSeq === null
       ? undefined : ledger.find(item => item.configSeq === state.previousConfigSeq);
@@ -245,7 +246,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const expiresMs = Date.parse(expiresAt);
     const expiryCountdownSeconds = Number.isFinite(expiresMs) ? Math.max(0, Math.floor((expiresMs - Date.now()) / 1000)) : 0;
     const signatureValidity = state.currentConfigSignatureValid ?? false;
-    const integrityStatus = !signatureValidity || !Number.isFinite(expiresMs) || expiresMs <= Date.now()
+    const integrityStatus = !signatureValidity || !ledgerIntegrity.ok || !Number.isFinite(expiresMs) || expiresMs <= Date.now()
       ? 'invalid_or_expired' : expiryCountdownSeconds <= 15 * 60 ? 'expiry_approaching' : 'verified';
     return json({
       config_seq: state.currentConfigSeq, config_version: state.currentConfigVersion,
@@ -253,7 +254,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       signature_validity: signatureValidity, expires_at_utc: expiresAt,
       expiry_countdown_seconds: expiryCountdownSeconds, hash_fingerprint: current?.hash ?? '',
       full_diff_from_previous: diffConfigPayloads(previousPayload, currentPayload),
-      integrity_status: integrityStatus
+      integrity_status: integrityStatus, ledger_integrity: ledgerIntegrity
     });
   }
   if (url.pathname === '/v1/config/diff-preview' && method === 'GET') {
