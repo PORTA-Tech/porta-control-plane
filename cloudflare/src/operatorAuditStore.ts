@@ -99,3 +99,32 @@ export async function getAuditOutboxStatusOnD1(db: D1Database): Promise<{ queued
     FROM audit_outbox`).first<{ queued: number; delivered: number; pending: number }>();
   return { queued: Number(row?.queued ?? 0), delivered: Number(row?.delivered ?? 0), pending: Number(row?.pending ?? 0) };
 }
+
+export interface AuditOutboxDispatchSummary { scanned: number; delivered: number; skipped: number; failed: number; }
+export async function dispatchAuditOutboxOnD1(db: D1Database, maxRecords = 100): Promise<AuditOutboxDispatchSummary> {
+  const summary: AuditOutboxDispatchSummary = { scanned: 0, delivered: 0, skipped: 0, failed: 0 };
+  const records = await listPendingAuditOutboxOnD1(db, maxRecords);
+  for (const record of records) {
+    summary.scanned++;
+    const dispatchedAt = new Date().toISOString();
+    const dispatchId = crypto.randomUUID();
+    try {
+      if (!db.batch) throw new Error('D1 batch support is required for outbox dispatch');
+      const results = await db.batch([
+        db.prepare(`INSERT OR IGNORE INTO audit_dispatch_log
+          (dispatch_id, outbox_id, dedupe_key, topic, dispatched_at_utc, payload_json)
+          VALUES (?, ?, ?, ?, ?, ?)`).bind(dispatchId, record.outboxId, record.dedupeKey,
+            record.topic, dispatchedAt, JSON.stringify(record.payload)),
+        db.prepare(`UPDATE audit_outbox SET delivered_at_utc = ?, attempts = attempts + 1, last_error = NULL
+          WHERE outbox_id = ? AND delivered_at_utc IS NULL`).bind(dispatchedAt, record.outboxId)
+      ]);
+      if ((results[1]?.meta?.changes ?? 0) === 1) summary.delivered++;
+      else summary.skipped++;
+    } catch {
+      summary.failed++;
+      await markAuditOutboxFailedOnD1(db, record.outboxId, 'D1 audit outbox dispatch failed');
+      break;
+    }
+  }
+  return summary;
+}
