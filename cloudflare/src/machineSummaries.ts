@@ -76,9 +76,9 @@ export async function saveMachineSummary(db: D1Database, report: MachineSummary)
       JSON.stringify(report),new Date().toISOString()).run();
 }
 
-export async function reconcileSummaryDevice(db: D1Database, report: MachineSummary, trusted: boolean): Promise<void> {
+export async function reconcileSummaryDevice(db: D1Database, report: MachineSummary, trusted: boolean): Promise<DeviceProfile | null> {
   const id = typeof report.deviceId === 'string' ? report.deviceId : '';
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return;
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return null;
   const existing = await getDeviceProfile(db,id);
   const stampRaw = report.reportedAtUtc;
   const parsed = Date.parse(stampRaw);
@@ -89,7 +89,7 @@ export async function reconcileSummaryDevice(db: D1Database, report: MachineSumm
       agentVersion:report.agentVersion,platform:existing.platform||'unknown',
       lastSeenAt:Date.parse(existing.lastSeenAt)>=Date.parse(stamp)?existing.lastSeenAt:stamp,updatedAt:new Date().toISOString()};
     await upsertDeviceProfile(db,updated);
-    return;
+    return updated;
   }
   const profile: DeviceProfile = {
     deviceId:id,orgId:null,machineName:report.machineName,deviceDisplayName:report.machineName,
@@ -102,6 +102,7 @@ export async function reconcileSummaryDevice(db: D1Database, report: MachineSumm
     profile.orgId = null;
   }
   await upsertDeviceProfile(db,profile);
+  return profile;
 }
 
 const lastUptimeSampleMs = new Map<string,number>();
