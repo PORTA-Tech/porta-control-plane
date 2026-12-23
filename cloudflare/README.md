@@ -47,3 +47,24 @@ The current PostgreSQL schema defines 20 tables and 39 indexes in `src/store/fle
 7. Run end-to-end tests against staging, then cut over only after explicit approval.
 
 This inventory is not a claim that the application has already been ported or deployed to Cloudflare.
+
+
+## Staging Worker scaffold (not production-ready)
+
+The branch now contains:
+
+- `worker.ts`: Cloudflare Fetch API entry point.
+- `wrangler.jsonc`: staging Worker configuration with a D1 binding placeholder.
+- `src/sentReports.ts`: D1 report-store operations.
+- `src/sentReports.test.ts` and `src/worker.test.ts`: Vitest coverage for report idempotency, ownership, public-link rules, response headers, and fail-closed routing.
+
+The Worker currently implements only:
+
+- `GET /health`
+- `GET /r/:token`
+
+Every other path returns HTTP 501. This is intentional: do not route production traffic to this Worker until all required routes and authentication paths have been ported and tested.
+
+Before a staging deployment, create a D1 database and replace `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.jsonc`. Apply the migration from the `cloudflare` directory using Wrangler. No Cloudflare secrets are needed for these two read-only routes. Do not import production data yet.
+
+Tests have been authored but have not been executed in this environment. The root TypeScript build does not currently include the `cloudflare/` directory; configure a dedicated Cloudflare test/typecheck workflow before treating the scaffold as validated.
