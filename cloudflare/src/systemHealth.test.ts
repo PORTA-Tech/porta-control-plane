@@ -29,7 +29,7 @@ function fakeDb() {
       return statement as unknown as D1PreparedStatement;
     }
   } as unknown as D1Database;
-  return { db, writes };
+  return { db, writes, holdLock: () => { lockOwner = 'held-owner'; } };
 }
 
 describe('D1 system health evaluation', () => {
@@ -48,12 +48,8 @@ describe('D1 system health evaluation', () => {
   });
 
   it('fails closed when another health evaluation owns the durable lock', async () => {
-    const { db } = fakeDb();
-    await evaluateSystemHealthOnD1(db);
-    // The fake lock is released after each evaluation; the first evaluation proves
-    // the lock acquisition and release path is exercised.
-    await expect(evaluateSystemHealthOnD1(db)).resolves.toMatchObject({
-      verdict: { status: 'INCONCLUSIVE' }
-    });
+    const { db, holdLock } = fakeDb();
+    holdLock();
+    await expect(evaluateSystemHealthOnD1(db)).rejects.toThrow('already running');
   });
 });
