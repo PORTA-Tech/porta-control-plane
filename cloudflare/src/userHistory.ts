@@ -103,3 +103,24 @@ export async function getUserContextOnD1(db:D1Database,accountId:string):Promise
   strongWindowStart:history?.strong_window_start??null,strongWindowEnd:history?.strong_window_end??null,
   daysOfData:history?.days_of_data??0};
 }
+
+export async function getUserHistoryOnD1(db:D1Database,accountId:string):Promise<UserHistory|null>{
+ const r=await db.prepare('SELECT * FROM user_history WHERE account_id=? LIMIT 1').bind(accountId).first<Record<string,unknown>>();
+ if(!r)return null;
+ const object=(v:unknown):Record<string,number>=>{if(typeof v==='string'){try{const p=JSON.parse(v) as unknown;return p&&typeof p==='object'?p as Record<string,number>:{};}catch{return {};}}return v&&typeof v==='object'?v as Record<string,number>:{};};
+ const n=(k:string)=>typeof r[k]==='number'&&Number.isFinite(r[k])?r[k] as number:0;
+ const nullable=(k:string)=>typeof r[k]==='number'&&Number.isFinite(r[k])?r[k] as number:null;
+ return {accountId,daysOfData:n('days_of_data'),consecutiveStreak:n('consecutive_streak'),
+  focusTrend:r.focus_trend==='improving'||r.focus_trend==='declining'?r.focus_trend:'stable',
+  avgFocusPct:n('avg_focus_pct'),avgFocusScore:n('avg_focus_score'),avgTrackedMin:n('avg_tracked_min'),
+  avgStreakMin:n('avg_streak_min'),avgPressurePct:n('avg_pressure_pct'),avgDistractionCount:n('avg_distraction_count'),
+  avgDistractionDurMin:n('avg_distraction_dur_min'),avgContextSwitches:n('avg_context_switches'),
+  avgBreaksTaken:n('avg_breaks_taken'),avgBreaksSuggested:n('avg_breaks_suggested'),
+  bestFocusPct:n('best_focus_pct'),bestFocusScore:n('best_focus_score'),bestStreakMin:n('best_streak_min'),
+  bestTrackedMin:n('best_tracked_min'),bestStreakDate:typeof r.best_streak_date==='string'?r.best_streak_date:null,
+  bestFocusScoreDate:typeof r.best_focus_score_date==='string'?r.best_focus_score_date:null,
+  dowAvgFocusPct:object(r.dow_avg_focus_pct),dowAvgTrackedMin:object(r.dow_avg_tracked_min),
+  dowAvgFocusScore:object(r.dow_avg_focus_score),weakHour:nullable('weak_hour'),
+  strongWindowStart:nullable('strong_window_start'),strongWindowEnd:nullable('strong_window_end'),
+  avgFocusEpisodeDurMin:n('avg_focus_episode_dur_min'),updatedAtUtc:typeof r.updated_at_utc==='string'?r.updated_at_utc:new Date().toISOString()};
+}
