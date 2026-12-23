@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
   readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
   listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(), incrementAuditMetricOnD1: vi.fn(),
-  readConfigLedgerOnD1: vi.fn(),
+  readConfigLedgerOnD1: vi.fn(), applySignedConfigOnD1: vi.fn(), getConfigRuntimeStateOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -69,6 +69,8 @@ vi.mock('./operatorAuditStore.js', () => ({
   verifyDecisionTraceOnD1: mocks.verifyDecisionTraceOnD1,
   readAuditMetricsOnD1: mocks.readAuditMetricsOnD1,
   readConfigLedgerOnD1: mocks.readConfigLedgerOnD1,
+  applySignedConfigOnD1: mocks.applySignedConfigOnD1,
+  getConfigRuntimeStateOnD1: mocks.getConfigRuntimeStateOnD1,
   incrementAuditMetricOnD1: mocks.incrementAuditMetricOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
@@ -121,6 +123,8 @@ describe('D1 identity self-service routes', () => {
     mocks.verifyDecisionTraceOnD1.mockResolvedValue({ trace_id: 'trace-1', result: 'match' });
     mocks.readAuditMetricsOnD1.mockResolvedValue([]);
     mocks.readConfigLedgerOnD1.mockResolvedValue([{ configSeq: 1, hash: 'hash-1' }]);
+    mocks.getConfigRuntimeStateOnD1.mockResolvedValue({ currentConfigSeq: 1, currentConfigVersion: '1.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z' });
+    mocks.applySignedConfigOnD1.mockResolvedValue({ applied: true });
     mocks.incrementAuditMetricOnD1.mockResolvedValue(undefined);
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
@@ -144,12 +148,45 @@ describe('D1 identity self-service routes', () => {
     mocks.updateAuthUserRecord.mockResolvedValue(user);
   });
 
+  it('submits signed config only for recently re-authenticated operators', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const response = await handleIdentity(request('/v1/config/submit', 'POST', {
+      configVersion: '1.1', configSeq: 2, issuedAt: '2026-12-23T08:00:00.000Z',
+      expiresAt: '2027-01-01T00:00:00.000Z', issuerId: 'control-plane',
+      payload: {}, signature: 'signature', signatureAlgorithm: 'ed25519'
+    }), db, { CONTROL_PLANE_PUBLIC_KEY_PEM: 'pem' });
+    expect(response?.status).toBe(202);
+    expect(mocks.applySignedConfigOnD1).toHaveBeenCalledWith(db, expect.objectContaining({
+      configSeq: 2, signatureAlgorithm: 'ed25519'
+    }), user.user_id, expect.objectContaining({ CONTROL_PLANE_PUBLIC_KEY_PEM: 'pem' }));
+  });
+
+  it('returns active config integrity from D1 runtime state and ledger', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.getConfigRuntimeStateOnD1.mockResolvedValue({
+      currentConfigSeq: 2, currentConfigVersion: '2.0.0', previousConfigSeq: 1,
+      currentConfigIssuerId: 'control-plane', currentConfigExpiresAtUtc: '2099-01-01T00:00:00.000Z',
+      currentConfigSignatureValid: true, appliedAtUtc: '2026-12-23T08:00:00.000Z'
+    });
+    mocks.readConfigLedgerOnD1.mockResolvedValue([
+      { configSeq: 1, configVersion: '1.0.0', appliedAtUtc: '2026-12-22T08:00:00.000Z', issuerId: 'control-plane', payload: { x: 1 }, rolloutStatus: 'applied', hash: 'h1' },
+      { configSeq: 2, configVersion: '2.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z', issuerId: 'control-plane', payload: { x: 2 }, rolloutStatus: 'promoting', hash: 'h2' }
+    ]);
+    const response = await handleIdentity(request('/v1/config/integrity-active'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      config_seq: 2, signature_validity: true, hash_fingerprint: 'h2',
+      full_diff_from_previous: { modified_keys: ['x'] }, integrity_status: 'verified'
+    });
+  });
+
   it('returns current config metadata from the latest D1 ledger record', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
     mocks.readConfigLedgerOnD1.mockResolvedValue([{
       configSeq: 7, configVersion: '7.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z',
       issuerId: 'operator-1', payload: {}, rolloutStatus: 'applied', hash: 'hash-7'
     }]);
+    mocks.getConfigRuntimeStateOnD1.mockResolvedValue({ currentConfigSeq: 7, currentConfigVersion: '7.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z' });
     const response = await handleIdentity(request('/v1/config/current'), db);
     expect(response?.status).toBe(200);
     await expect(response?.json()).resolves.toEqual({
@@ -159,6 +196,7 @@ describe('D1 identity self-service routes', () => {
 
   it('previews flattened config changes against a selected ledger sequence', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.getConfigRuntimeStateOnD1.mockResolvedValue({ currentConfigSeq: 2, currentConfigVersion: '2' });
     mocks.readConfigLedgerOnD1.mockResolvedValue([
       { configSeq: 1, configVersion: '1', appliedAtUtc: '2026-12-22T08:00:00.000Z', issuerId: 'a',
         payload: { policy: { enabled: true, old: 1 } }, rolloutStatus: 'applied', hash: 'hash-1' },
