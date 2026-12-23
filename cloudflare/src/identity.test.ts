@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   listOperatorAuditEventsOnD1: vi.fn(), getAuditOutboxStatusOnD1: vi.fn(), dispatchAuditOutboxOnD1: vi.fn(),
   listRecentDeviceCredentialIssuancesOnD1: vi.fn(), listSecurityEventsOnD1: vi.fn(),
   readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
+  readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -59,6 +60,9 @@ vi.mock('./operatorAuditStore.js', () => ({
   listSecurityEventsOnD1: mocks.listSecurityEventsOnD1,
   readSensitivePolicyOnD1: mocks.readSensitivePolicyOnD1,
   updateSensitivePolicyOnD1: mocks.updateSensitivePolicyOnD1,
+  readAuditAlertHistoryOnD1: mocks.readAuditAlertHistoryOnD1,
+  readActiveAuditAlertsOnD1: mocks.readActiveAuditAlertsOnD1,
+  resolveAuditAlertOnD1: mocks.resolveAuditAlertOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
@@ -103,6 +107,9 @@ describe('D1 identity self-service routes', () => {
     mocks.listSecurityEventsOnD1.mockResolvedValue([]);
     mocks.readSensitivePolicyOnD1.mockResolvedValue({ reauth_window_minutes: 10 });
     mocks.updateSensitivePolicyOnD1.mockResolvedValue({ reauth_window_minutes: 15 });
+    mocks.readAuditAlertHistoryOnD1.mockResolvedValue([]);
+    mocks.readActiveAuditAlertsOnD1.mockResolvedValue([]);
+    mocks.resolveAuditAlertOnD1.mockResolvedValue({ alert_id: 'alert123', status: 'resolved' });
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
@@ -123,6 +130,23 @@ describe('D1 identity self-service routes', () => {
     mocks.getDeviceProfile.mockResolvedValue(null);
     mocks.upsertDeviceProfile.mockResolvedValue(undefined);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('reads active or historical alerts with role enforcement', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('auditor');
+    const active = await handleIdentity(request('/v1/audit/alerts?limit=40'), db);
+    expect(active?.status).toBe(200);
+    expect(mocks.readActiveAuditAlertsOnD1).toHaveBeenCalledWith(db, 40);
+    const history = await handleIdentity(request('/v1/audit/alerts?include_history=true&limit=60'), db);
+    expect(history?.status).toBe(200);
+    expect(mocks.readAuditAlertHistoryOnD1).toHaveBeenCalledWith(db, 60);
+  });
+
+  it('allows operators to resolve an existing alert', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const response = await handleIdentity(request('/v1/audit/alerts/alert123/resolve', 'POST'), db);
+    expect(response?.status).toBe(200);
+    expect(mocks.resolveAuditAlertOnD1).toHaveBeenCalledWith(db, 'alert123');
   });
 
   it('dispatches the D1 audit outbox only for admins with a bounded batch size', async () => {
