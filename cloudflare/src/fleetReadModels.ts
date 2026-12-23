@@ -39,10 +39,11 @@ async function joinOne(db: D1Database, row: MachineSummary, latest: string | nul
     orgId ? getOrganization(db, orgId) : Promise.resolve(null),
     accountId ? listMembershipsForAccount(db, accountId) : Promise.resolve([])
   ]);
-  const membership = accountId && orgId
-    ? memberships.filter(item => item.accountId === accountId && item.orgId === orgId)
-      .find(item => item.status === 'active') ?? memberships.find(item => item.status === 'invited') ?? null
-    : null;
+  const exactMemberships = accountId && orgId
+    ? memberships.filter(item => item.accountId === accountId && item.orgId === orgId) : [];
+  const membership = exactMemberships.find(item => item.status === 'active')
+    ?? exactMemberships.find(item => item.status === 'invited')
+    ?? exactMemberships[0] ?? null;
   const reported = Date.parse(row.reportedAtUtc);
   const ageSeconds = Number.isFinite(reported) ? (now - reported) / 1000 : Number.POSITIVE_INFINITY;
   const presence: JoinedMachineSummaryOnD1['presence'] = ageSeconds <= 120 ? 'online' : ageSeconds <= 3600 ? 'recent' : 'offline';
@@ -89,10 +90,11 @@ async function joinActionOnD1(db: D1Database, row: MachineActionEvent): Promise<
     orgId ? getOrganization(db, orgId) : Promise.resolve(null),
     accountId ? listMembershipsForAccount(db, accountId) : Promise.resolve([])
   ]);
-  const membership = accountId && orgId
-    ? memberships.filter(item => item.accountId === accountId && item.orgId === orgId)
-      .find(item => item.status === 'active') ?? memberships.find(item => item.status === 'invited') ?? null
-    : null;
+  const exactMemberships = accountId && orgId
+    ? memberships.filter(item => item.accountId === accountId && item.orgId === orgId) : [];
+  const membership = exactMemberships.find(item => item.status === 'active')
+    ?? exactMemberships.find(item => item.status === 'invited')
+    ?? exactMemberships[0] ?? null;
   return {
     ...row, displayName: account?.displayName ?? null, primaryEmail: account?.primaryEmail ?? null,
     orgName: organization?.orgName ?? null, role: membership?.role ?? null,
