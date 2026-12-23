@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   updateAuthSessionRecord: vi.fn(),
   findAuthUserRecordByUserId: vi.fn(),
   verifyAuthUserPasswordOnD1: vi.fn(),
+  updateAuthUserRecord: vi.fn(),
+  updateAuthUserPasswordRecord: vi.fn(),
   getAccount: vi.fn(),
   getAccountByPrimaryEmail: vi.fn(),
   upsertAccount: vi.fn()
@@ -22,8 +24,11 @@ vi.mock('./authSessions.js', () => ({
 }));
 vi.mock('./authUsers.js', () => ({
   findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
-  verifyAuthUserPasswordOnD1: mocks.verifyAuthUserPasswordOnD1
+  verifyAuthUserPasswordOnD1: mocks.verifyAuthUserPasswordOnD1,
+  updateAuthUserRecord: mocks.updateAuthUserRecord,
+  updateAuthUserPasswordRecord: mocks.updateAuthUserPasswordRecord
 }));
+vi.mock('./passwords.js', () => ({ hashPasswordScryptV1: vi.fn(async () => 'new-scrypt-hash') }));
 vi.mock('./identityStores.js', () => ({
   getAccount: mocks.getAccount,
   getAccountByPrimaryEmail: mocks.getAccountByPrimaryEmail,
@@ -61,6 +66,8 @@ describe('D1 login route', () => {
     vi.clearAllMocks();
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.verifyAuthUserPasswordOnD1.mockResolvedValue(user);
+    mocks.updateAuthUserRecord.mockResolvedValue(user);
+    mocks.updateAuthUserPasswordRecord.mockResolvedValue(true);
     mocks.getAccount.mockResolvedValue(null);
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
     mocks.upsertAccount.mockResolvedValue(undefined);
@@ -185,6 +192,56 @@ describe('D1 login route', () => {
     expect(response?.status).toBe(401);
     await expect(response?.json()).resolves.toMatchObject({ error_code: 'INVALID_CREDENTIALS' });
     expect(mocks.updateAuthSessionRecord).not.toHaveBeenCalled();
+  });
+
+  it('updates the signed-in user profile and account display name', async () => {
+    mocks.findAuthSessionRecordByToken.mockResolvedValue({
+      session_id: 'profile-session', account_id: 'account-123', user_id: user.user_id,
+      role: user.role, display_name: user.display_name, session_type: 'access',
+      refresh_family_id: 'family-1', issued_at_utc: '2026-12-23T08:00:00.000Z',
+      expires_at_utc: '2099-01-01T00:00:00.000Z',
+      reauth_expires_at_utc: '2099-01-01T00:00:00.000Z',
+      created_at_utc: '2026-12-23T08:00:00.000Z', updated_at_utc: '2026-12-23T08:00:00.000Z'
+    });
+    mocks.getAccount.mockResolvedValue({
+      accountId: 'account-123', primaryEmail: user.user_id, displayName: 'Person',
+      emailVerified: true, status: 'active', authProvider: 'local',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z'
+    });
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/profile', {
+      method: 'PATCH', headers: { Authorization: 'Bearer access-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ display_name: 'New Name', avatar_url: 'https://example.com/avatar.png' })
+    }), { DB: db });
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      ok: true, user: { display_name: 'New Name', avatar_url: 'https://example.com/avatar.png' }
+    });
+    expect(mocks.updateAuthUserRecord).toHaveBeenCalledWith(db, expect.objectContaining({
+      user_id: user.user_id, display_name: 'New Name', avatar_url: 'https://example.com/avatar.png'
+    }));
+    expect(mocks.upsertAccount).toHaveBeenCalledWith(db, expect.objectContaining({
+      accountId: 'account-123', displayName: 'New Name', avatarUrl: 'https://example.com/avatar.png'
+    }));
+  });
+
+  it('changes a password only after checking the current password and strength rules', async () => {
+    mocks.findAuthSessionRecordByToken.mockResolvedValue({
+      session_id: 'password-session', account_id: 'account-123', user_id: user.user_id,
+      role: user.role, display_name: user.display_name, session_type: 'access',
+      refresh_family_id: 'family-1', issued_at_utc: '2026-12-23T08:00:00.000Z',
+      expires_at_utc: '2099-01-01T00:00:00.000Z',
+      reauth_expires_at_utc: '2099-01-01T00:00:00.000Z',
+      created_at_utc: '2026-12-23T08:00:00.000Z', updated_at_utc: '2026-12-23T08:00:00.000Z'
+    });
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/change-password', {
+      method: 'POST', headers: { Authorization: 'Bearer access-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_password: 'correct', new_password: 'NewPassword123' })
+    }), { DB: db });
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toEqual({ ok: true });
+    expect(mocks.updateAuthUserPasswordRecord).toHaveBeenCalledWith(
+      db, user.user_id, 'new-scrypt-hash', 'scrypt-v1'
+    );
   });
 
 });
