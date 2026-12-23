@@ -57,11 +57,14 @@ Implemented and covered by the Cloudflare migration test workflow:
 - POST /api/agent/narrative with device-auth checks, validated narrative kinds/task facts, fail-soft Anthropic generation, D1 cache, and per-account/day call cap.
 - /api/auth/* login, registration, refresh rotation, logout, current-session lookup, reauthentication, profile/password updates, reset-code consumption, signup/reset code administration, access-help, and auth-user listing.
 - /v1/me, profile, organizations, devices, device revoke/unlink, plus admin account/device/organization identity reads and device actions.
+- D1 fleet-scoped RBAC assignment persistence and effective-role resolution; `/v1/rbac/assignments`, `/v1/rbac/assign`, `/v1/rbac/revoke`, and `/v1/rbac/effective-permissions` with role checks and recent re-authentication for sensitive session writes.
+- `/v1/security/roles` and `/v1/security/permissions-matrix` backed by Worker-safe permission definitions.
+- D1 operator audit event persistence with atomic audit/outbox enqueue; admin-only `/v1/audit/events`, `/v1/audit/rollout-events`, `/v1/audit/ledger-view`, and `/v1/audit/outbox/status` read routes.
 - D1 account workspace/membership and account-legal-consent provisioning, plus idempotent registration and membership growth events.
 
 Still unported or incomplete:
 
-- Full /v1 global operator authentication and policy enforcement parity, including the existing RBAC policy engine.
+- Full /v1 global operator authentication parity, including `x-operator-key` header mode, the complete route-policy table, and recent re-authentication semantics across all sensitive controllers. RBAC and a limited audit/security read slice are now ported; the remaining audit ledger/outbox dispatch, security events/policy, and policy-governance routes are incomplete.
 - Remaining agent routes: machine-summary read/ack routes, machine-summary operator read surfaces, runtime config metadata and heartbeat/telemetry read APIs, remaining history read APIs, narrative, digest delivery, and user context.
 - Remaining /v1 controllers: config, rollout, SLO, nodes, machines, actions, growth read APIs, digest, cohorts, experiments, adapter, audit, policy, security, RBAC, system health, and categories.
 - Identity edge cases and complete admin user-management.
