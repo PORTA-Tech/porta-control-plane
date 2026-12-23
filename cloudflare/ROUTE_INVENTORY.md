@@ -54,6 +54,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 - POST /api/agent/daily-stats with D1 upsert, focus/score derivation, coarse top-app and label normalization, goal/midday-answer preservation, and best-effort user-history recomputation to D1.
 - GET /api/agent/user-context with account/device authorization parity and D1-backed first-name/history context.
 - POST /api/agent/categories/resolve with coarse-token validation, D1 known-label lookup, and idempotent pending-label queueing.
+- POST /api/agent/narrative with device-auth checks, validated narrative kinds/task facts, fail-soft Anthropic generation, D1 cache, and per-account/day call cap.
 - /api/auth/* login, registration, refresh rotation, logout, current-session lookup, reauthentication, profile/password updates, reset-code consumption, signup/reset code administration, access-help, and auth-user listing.
 - /v1/me, profile, organizations, devices, device revoke/unlink, plus admin account/device/organization identity reads and device actions.
 - D1 account workspace/membership and account-legal-consent provisioning, plus idempotent registration and membership growth events.
