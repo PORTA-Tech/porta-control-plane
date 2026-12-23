@@ -4,7 +4,7 @@ import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUser
 function dbMock() {
   const run = vi.fn(async () => ({ success: true, meta: { changes: 1 } }));
   const all = vi.fn(async () => ({ success: true, results: [] }));
-  const first = vi.fn(async () => null);
+  const first = vi.fn<() => Promise<{ role: string } | null>>(async () => null);
   const bind = vi.fn(() => ({ run, all, first }));
   const prepare = vi.fn(() => ({ bind, run, all, first }));
   return { db: { prepare } as never, prepare, bind, run, all, first };
