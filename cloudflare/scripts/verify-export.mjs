@@ -13,7 +13,7 @@ if (manifest.format !== 'reporta-postgres-export-v1') throw new Error('Unsupport
 const digest = () => createHash('sha256');
 const failures = [];
 const countSql = [];
-const expectedD1Counts = {};
+const expectedD1Counts = {};\nconst expectedPrimaryKeyHashes = {};\nconst reportHtmlHashes = {};
 for (const [table, info] of Object.entries(manifest.tables)) {
   if (!info.present) continue;
   const hash = digest();
@@ -28,7 +28,7 @@ for (const [table, info] of Object.entries(manifest.tables)) {
   if (rows !== info.rowCount) failures.push(`${table}: row count ${rows} != ${info.rowCount}`);
   if (actualHash !== info.sha256) failures.push(`${table}: SHA-256 mismatch`);
   countSql.push(`SELECT '${table}' AS table_name, COUNT(*) AS row_count FROM "${table}"`);
-  expectedD1Counts[table] = info.rowCount;
+  expectedD1Counts[table] = info.rowCount;\n  if (Array.isArray(info.primaryKey) && info.primaryKey.length) {\n    expectedPrimaryKeyHashes[table] = { columns: info.primaryKey, sha256: primaryKeyHash.digest('hex') };\n    const keyColumns = info.primaryKey.map(column => `\"${column}\"`).join(', ');\n    countSql.push(`SELECT '${table}:keys' AS table_name, COUNT(*) AS row_count FROM \"${table}\"`);\n  }
 }
 for (const [relative, info] of Object.entries(manifest.files)) {
   if (!info.present) continue;
