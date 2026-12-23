@@ -59,6 +59,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/device/link-account`
 - `POST /api/device/unlink-account`
 - `POST /api/device/issue-credential`
+- `POST /api/agent/daily-stats` for D1 daily-stat upserts (history recomputation still outstanding)
 - `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
 - `POST /api/agent/machine-summary` for validated machine inventory and D1 summary upsert (partial port: account activation/growth and uptime sampling remain outstanding)
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
@@ -145,3 +146,10 @@ This is not yet full parity with the Express route. Uptime sampling, machine-ins
 ### Agent heartbeat and telemetry (partial)
 
 The Worker now exposes `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` with the existing agent-ID validation, timestamp normalization, heartbeat counter, telemetry casing compatibility, and response fields. The source service held presence in a process-local Map; the Worker port currently does the same per isolate. Cloudflare may route requests to different isolates, so this is not a reliable fleet-wide presence view. Durable shared presence and config metadata must be implemented before the Operations Console relies on these endpoints.
+
+
+### Daily statistics ingestion (partial)
+
+The Worker now exposes `POST /api/agent/daily-stats`. It preserves the existing account/date validation, computes focus percentage and focus score from the agent payload, stores coarse app labels and label-target counts as JSON, and retains previously stored goal/midday-answer values when a later upload omits them. Goal text is trimmed and capped; midday answers are restricted to the existing closed set.
+
+The D1 upsert is covered by unit tests. The original endpoint also recomputes `user_history` after each successful write; that recomputation and the history read APIs remain outstanding, so this endpoint is not yet full parity.
