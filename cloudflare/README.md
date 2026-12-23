@@ -75,3 +75,6 @@ Tests have been authored but have not been executed in this environment. The roo
 `src/authSessions.ts` now contains the D1-side session operations: create, lookup by SHA-256 token hash, update, single-session revocation, and refresh-family revocation. The D1 implementation uses Web Crypto rather than Node's `node:crypto`, and stores no plaintext bearer token. Tests cover token hashing, lookup, and revocation behaviour.
 
 This is a storage-layer port only. The Express authentication controllers and middleware are not yet running on Workers. Password verification is also not ported: the current production password format uses Node scrypt, so we must select and validate a Workers-compatible implementation that can still verify existing hashes before enabling D1-backed login. Do not switch login traffic yet.
+
+
+The D1 user-record module (`src/authUsers.ts`) now ports user lookup, listing, create, profile/status update, and password-hash update operations. It deliberately accepts an already-derived password hash instead of hashing passwords itself. That separation prevents accidentally replacing the existing `scrypt-v1` password format with an incompatible algorithm during the database migration. The Workers-compatible scrypt implementation and end-to-end login integration remain outstanding.
