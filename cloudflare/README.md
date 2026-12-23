@@ -94,3 +94,10 @@ These modules are not yet wired into the Worker authentication routes. The API c
 The device-auth policy layer is now ported in `src/deviceAuth.ts`. It preserves the existing rollout behaviour: `PORTA_DEVICE_AUTH_MODE` defaults to `log` (missing credentials do not lock out existing agents), while `enforce` rejects requests without a valid device credential. Account access checks also verify that the authenticated device is linked to the requested account. Tests cover log/enforce behaviour and the missing-credential account-access case.
 
 The Worker still does not expose the production device endpoints. Porting the middleware logic is not equivalent to completing controller routes, bootstrap credential issuance, account linking, request validation, and all route-specific authorization.
+
+
+### Device registration endpoint (partial route port)
+
+The Worker now exposes `POST /api/device/register` using the D1 device profile and credential modules. It preserves the important boot-time behaviour: registration does not require a signed-in user, an existing device link is retained, and a plaintext credential is returned only once for a linked, non-revoked device on a credential-capable agent version (or an explicit capability flag). Existing credentials are not rotated by a reboot/registration call. Credential issuance audit records are best-effort, matching the current service.
+
+The route is intentionally only a partial port of the Express controller. Device capture-consent synchronization and its lifecycle growth events are not yet wired into this Worker route. The account-session routes (`link-account`, `unlink-account`, and `issue-credential`) are also not exposed: they require the remaining account, organization, membership, consent, and session middleware/controller behaviour to be ported first. Do not treat device identity migration as complete.
