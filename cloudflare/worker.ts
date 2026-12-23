@@ -14,7 +14,7 @@ import { hasTrustworthySummaryActivity, recordMachineInstalledOnD1, recordActive
 import { runAppCategoryCategorizationOnD1 } from './src/appCategoryWorker.js';
 import { buildNarrativeLineOnD1, isNarrativeKind } from './src/narrative.js';
 import { handleWeeklyDigest } from './src/weeklyDigest.js';
-import { handleDailyDigest } from './src/dailyDigest.js';
+import { handleDailyDigest, runDailyDigestFallbackOnD1 } from './src/dailyDigest.js';
 
 interface Env {
   DB: D1Database;
@@ -430,8 +430,8 @@ export default {
       'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     });
   },
-  async scheduled(_controller: { cron: string }, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
-    if (!env.ANTHROPIC_API_KEY) return;
-    ctx.waitUntil(runAppCategoryCategorizationOnD1(env.DB, env.ANTHROPIC_API_KEY));
+  async scheduled(controller: { cron: string }, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
+    if (env.ANTHROPIC_API_KEY) ctx.waitUntil(runAppCategoryCategorizationOnD1(env.DB, env.ANTHROPIC_API_KEY));
+    if (controller.cron === '30 20 * * *') ctx.waitUntil(runDailyDigestFallbackOnD1(env.DB, env));
   }
 };
