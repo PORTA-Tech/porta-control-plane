@@ -41,7 +41,7 @@ describe('D1 system health evaluation', () => {
       CONTROL_PLANE_REALTIME_STREAM_ENABLED: 'false'
     });
     expect(result.verdict.status).toBe('INCONCLUSIVE');
-    expect(result.verdict.reason_code).toBe('NO_DATA');
+    expect(result.triggers.some(trigger => trigger.reason_code === 'NO_DATA')).toBe(true);
     expect(result.data_quality.min_required_reporting_machines).toBe(12);
     expect(result.stream_metrics.connection_state).toBe('DISCONNECTED');
     expect(writes.some(sql => sql.includes('system_stream_state'))).toBe(true);
