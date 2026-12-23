@@ -62,7 +62,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/agent/daily-stats` for D1 daily-stat upserts and best-effort user-history recomputation
 - `GET /api/agent/user-context` for account/device-scoped profile and history context
 - `POST /api/agent/categories/resolve` for D1-backed coarse app-category lookup and pending queue
-- `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
+- `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for durable D1-backed presence and atomic heartbeat counters
 - `POST /api/agent/machine-summary` for validated machine inventory, D1 summary upsert, throttled uptime samples, and trusted machine-install/active-day/activation growth processing (operator read surfaces and full DTO parity remain outstanding)
 - `POST /api/agent/action-events` for device-authenticated, idempotent action-event writes with per-batch device-profile reconciliation
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
@@ -148,7 +148,7 @@ This is not yet full parity with the Express route. The machine-summary operator
 
 ### Agent heartbeat and telemetry (partial)
 
-The Worker now exposes `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` with the existing agent-ID validation, timestamp normalization, heartbeat counter, telemetry casing compatibility, and response fields. The source service held presence in a process-local Map; the Worker port currently does the same per isolate. Cloudflare may route requests to different isolates, so this is not a reliable fleet-wide presence view. Durable shared presence and config metadata must be implemented before the Operations Console relies on these endpoints.
+The Worker now exposes `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` with the existing agent-ID validation, timestamp normalization, heartbeat counter, telemetry casing compatibility, and response fields. Presence is stored in D1 with an atomic per-agent heartbeat increment, so it is shared across Worker isolates and survives restarts. Runtime config metadata still defaults to the scaffold values (sequence 0, empty version, invalid signature) until the config/policy subsystem is ported.
 
 
 ### Daily statistics ingestion (partial)
