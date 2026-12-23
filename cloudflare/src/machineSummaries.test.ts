@@ -34,7 +34,7 @@ describe('machine summary normalization', () => {
   });
 
   it('does not accept a non-finite focus metric', () => {
-    expect(normalizeMachineSummary(payload({ focusEpisodeQuality: Number.NaN }))).toBeNull();
+    expect(normalizeMachineSummary(payload({ focusEpisodeQuality: Number.NaN, taskContinuityScore: Number.NaN }))).toBeNull();
   });
 
   it('rejects malformed optional numeric and string DTO fields', () => {
