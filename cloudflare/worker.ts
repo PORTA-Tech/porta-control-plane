@@ -10,6 +10,7 @@ import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
 import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
 import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.js';
 import { getKnownCategories, queueUnknownCategories } from './src/appCategoryLabelStore.js';
+import { hasTrustworthySummaryActivity, recordMachineInstalledOnD1, recordActiveDayAndMaybeActivateOnD1 } from './src/growthActivity.js';
 
 interface Env {
   DB: D1Database;
@@ -294,9 +295,17 @@ export default {
         const payload = trusted ? normalized : {
           ...normalized, accountId: null, orgId: null
         };
-        await reconcileSummaryDevice(env.DB, payload, trusted);
+        const reconciledDevice = await reconcileSummaryDevice(env.DB, payload, trusted);
         await saveMachineSummary(env.DB, payload);
         await appendUptimeSampleOnD1(env.DB,payload);
+        if (trusted) {
+          await recordMachineInstalledOnD1(env.DB,payload,payload.accountId ?? reconciledDevice?.currentAccountId ?? null,
+            payload.orgId ?? reconciledDevice?.orgId ?? null);
+          if (reconciledDevice?.status === 'active' && reconciledDevice.currentAccountId && hasTrustworthySummaryActivity(payload)) {
+            await recordActiveDayAndMaybeActivateOnD1(env.DB,{accountId:reconciledDevice.currentAccountId,
+              orgId:reconciledDevice.orgId ?? (typeof payload.orgId==='string'?payload.orgId:null),report:payload});
+          }
+        }
         return response(JSON.stringify({ accepted: true, machineId: payload.machineId, reportedAtUtc: payload.reportedAtUtc }), 202, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
