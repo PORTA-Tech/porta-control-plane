@@ -2,6 +2,7 @@ import type { AccountProfile, DeviceProfile } from '@porta/api-contracts';
 import { findAuthUserRecordByUserId, updateAuthUserRecord } from './authUsers.js';
 import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountIdentity, listMembershipsForAccount, getOrganization, listConsentRecordsForAccount } from './identityStores.js';
 import { getDeviceProfile, listDeviceProfilesForAccount, upsertDeviceProfile } from './devices.js';
+import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 
 function json(body: unknown, status = 200): Response {
@@ -46,7 +47,6 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
   if (!url.pathname.startsWith('/v1/')) return null;
   const token = parseBearer(request);
   if (!token) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
-  const { authenticateAccountSession } = await import('./deviceIdentity.js');
   const identity = await authenticateAccountSession(db, token);
   if (!identity) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
   const context = await accountForUser(db, identity.userId);
