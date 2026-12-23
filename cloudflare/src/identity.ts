@@ -122,33 +122,124 @@ function diffConfigPayloads(current: Record<string, unknown>, target: Record<str
   return { added_keys: added.sort(), modified_keys: modified.sort(), removed_keys: removed.sort() };
 }
 
+type WorkerOperatorRole = 'viewer' | 'operator' | 'admin' | 'auditor' | 'developer' | 'agent';
+const workerRoutePolicies: Array<{ method: string; path: RegExp; roles: WorkerOperatorRole[]; requiresRecentReauth?: boolean }> = [
+  { method:'POST',path:/^\/v1\/config\/submit$/,roles:['operator'],requiresRecentReauth:true },
+  { method:'GET',path:/^\/v1\/config\/current$/,roles:['operator','admin'] },
+  { method:'GET',path:/^\/v1\/config\/ledger$/,roles:['operator','admin'] },
+  { method:'GET',path:/^\/v1\/config\/(integrity-active|diff-preview)$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/rollout\/(state|dry-run|evaluate|validation-gates|evidence-pack)$/,roles:['viewer','operator','admin'] },
+  { method:'POST',path:/^\/v1\/rollout\/validation-gates$/,roles:['operator','admin'] },
+  { method:'POST',path:/^\/v1\/rollout\/(promote|halt|rollback)$/,roles:['operator'],requiresRecentReauth:true },
+  { method:'POST',path:/^\/v1\/slo\/evaluate$/,roles:['operator'] },
+  { method:'GET',path:/^\/v1\/nodes\/snapshot$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/me(?:\/organizations|\/devices)?$/,roles:['viewer','developer','operator','admin','auditor'] },
+  { method:'PATCH',path:/^\/v1\/me\/profile$/,roles:['viewer','developer','operator','admin','auditor'] },
+  { method:'POST',path:/^\/v1\/me\/devices\/[^/]+\/(revoke|unlink)$/,roles:['viewer','developer','operator','admin','auditor'] },
+  { method:'GET',path:/^\/v1\/admin\/accounts\/[^/]+(?:\/devices)?$/,roles:['admin'] },
+  { method:'POST',path:/^\/v1\/admin\/accounts\/[^/]+\/devices\/[^/]+\/(revoke|unlink)$/,roles:['admin'] },
+  { method:'GET',path:/^\/v1\/admin\/organizations\/[^/]+$/,roles:['admin'] },
+  { method:'PATCH',path:/^\/v1\/admin\/accounts\/primary-email$/,roles:['admin'] },
+  { method:'GET',path:/^\/v1\/machines\/summary$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/machines\/[^/]+(?:\/(actions|uptime|daily-stats))?$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/(digest\/log|actions\/recent)$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/growth\/(summary|series|cohorts)$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/growth\/users\/[^/]+\/journey$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/cohorts\/evaluate$/,roles:['viewer','operator','admin'] },
+  { method:'POST',path:/^\/v1\/experiments\/evaluate$/,roles:['viewer','operator','admin'] },
+  { method:'GET',path:/^\/v1\/experiments\/events$/,roles:['viewer','operator','admin'] },
+  { method:'POST',path:/^\/v1\/experiments\/[a-z0-9-]+\/stop$/,roles:['operator','admin'] },
+  { method:'GET',path:/^\/v1\/adapter\/(controls|observability|replay-log|promotion-path)$/,roles:['viewer','operator','admin'] },
+  { method:'POST',path:/^\/v1\/adapter\/controls$/,roles:['operator'] },
+  { method:'POST',path:/^\/v1\/adapter\/promotion-path$/,roles:['operator'] },
+  { method:'GET',path:/^\/v1\/audit\/(events|rollout-events|ledger-view|outbox\/status)$/,roles:['admin'] },
+  { method:'POST',path:/^\/v1\/audit\/outbox\/dispatch$/,roles:['admin'] },
+  { method:'GET',path:/^\/v1\/audit\/decision-traces$/,roles:['auditor','admin'] },
+  { method:'POST',path:/^\/v1\/audit\/replay\/verify$/,roles:['auditor','admin'] },
+  { method:'GET',path:/^\/v1\/audit\/(metrics|alerts)$/,roles:['auditor','admin','operator'] },
+  { method:'POST',path:/^\/v1\/audit\/alerts\/[a-z0-9]+\/resolve$/,roles:['admin','operator'] },
+  { method:'POST',path:/^\/v1\/policy\/evaluate$/,roles:['operator','admin'] },
+  { method:'GET',path:/^\/v1\/policy\/state\/[a-z0-9._-]+\/[a-z0-9._-]+$/,roles:['operator','admin','auditor'] },
+  { method:'GET',path:/^\/v1\/security\/(device-credential-issuances|events|sensitive-policy)$/,roles:['operator','admin','auditor'] },
+  { method:'GET',path:/^\/v1\/security\/(roles|permissions-matrix)$/,roles:['viewer','developer','operator','admin','auditor'] },
+  { method:'POST',path:/^\/v1\/security\/sensitive-policy\/update$/,roles:['admin'],requiresRecentReauth:true },
+  { method:'GET',path:/^\/v1\/rbac\/assignments$/,roles:['operator','admin','auditor'] },
+  { method:'POST',path:/^\/v1\/rbac\/(assign|revoke)$/,roles:['admin'],requiresRecentReauth:true },
+  { method:'GET',path:/^\/v1\/rbac\/effective-permissions$/,roles:['viewer','developer','operator','admin','auditor'] },
+  { method:'GET',path:/^\/v1\/system\/health$/,roles:['viewer','developer','operator','admin','auditor'] },
+  { method:'POST',path:/^\/v1\/system\/ui-metrics$/,roles:['viewer','developer','operator','admin','auditor'] }
+];
+function resolveWorkerRoutePolicy(method: string, pathname: string) {
+  return workerRoutePolicies.find(policy => policy.method === method && policy.path.test(pathname));
+}
+
 function parseBearer(request: Request): string | null {
   const value = request.headers.get('authorization') ?? '';
   const match = /^Bearer\s+(.+)$/i.exec(value);
   return match?.[1]?.trim() || null;
 }
 
-export async function handleIdentity(request: Request, db: D1Database, env: { CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string; NODE_STALE_HEARTBEAT_SECONDS?: string } = {}): Promise<Response | null> {
+export async function handleIdentity(request: Request, db: D1Database, env: { PORTA_OPERATOR_KEY?: string; CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string; NODE_STALE_HEARTBEAT_SECONDS?: string } = {}): Promise<Response | null> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   if (!url.pathname.startsWith('/v1/')) return null;
   const token = parseBearer(request);
-  if (!token) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
-  const identity = await authenticateAccountSession(db, token);
-  if (!identity) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
-  const sessionRecord = await findAuthSessionRecordByToken(db, token);
-  const context = await accountForUser(db, identity.userId);
-  if (!context || context.account.accountId !== identity.accountId) {
-    return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+  let sessionRecord: Awaited<ReturnType<typeof findAuthSessionRecordByToken>> = null;
+  let user: NonNullable<Awaited<ReturnType<typeof findAuthUserRecordByUserId>>>;
+  let account: AccountProfile | null = null;
+  let authMode: 'session' | 'header';
+  let effectiveRole: string;
+  if (token) {
+    const identity = await authenticateAccountSession(db, token);
+    if (!identity) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
+    sessionRecord = await findAuthSessionRecordByToken(db, token);
+    const context = await accountForUser(db, identity.userId);
+    if (!context || context.account.accountId !== identity.accountId) {
+      return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    }
+    user = context.user;
+    account = context.account;
+    effectiveRole = await resolveAssignedRoleForUserOnD1(db, user.user_id, user.role);
+    authMode = 'session';
+  } else {
+    const configuredKey = env.PORTA_OPERATOR_KEY;
+    const suppliedKey = request.headers.get('x-operator-key');
+    const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
+    const roleValue = request.headers.get('x-operator-role')?.trim().toLowerCase() ?? '';
+    const allowed = ['viewer','operator','admin','auditor','developer','agent'];
+    if (!configuredKey) return json({ error_code: 'OPERATOR_KEY_NOT_CONFIGURED', error: 'unauthorized' }, 401);
+    if (!operatorId || !allowed.includes(roleValue)) return json({ error: 'unauthorized' }, 401);
+    if (!suppliedKey || suppliedKey !== configuredKey) return json({ error_code: 'INVALID_OPERATOR_KEY', error: 'unauthorized' }, 401);
+    user = { user_id: operatorId, role: roleValue as NonNullable<Awaited<ReturnType<typeof findAuthUserRecordByUserId>>>['role'] } as NonNullable<Awaited<ReturnType<typeof findAuthUserRecordByUserId>>>;
+    effectiveRole = roleValue;
+    authMode = 'header';
   }
-  const { user, account } = context;
-  const effectiveRole = await resolveAssignedRoleForUserOnD1(db, user.user_id, user.role);
   const rbacRoles = new Set<RbacRole>(['admin', 'operator', 'auditor', 'developer', 'viewer']);
   const rbacScopes = new Set<RbacScope>(['fleet', 'agent']);
   const requiresRecentReauth = (): boolean => {
+    if (authMode === 'header') return true;
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  const policy = resolveWorkerRoutePolicy(method, url.pathname);
+  if (!policy) {
+    await recordOperatorAccessDenial(db, user.user_id, effectiveRole, method + ' ' + url.pathname, 'role_denied');
+    return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole,
+      message: 'You do not have permission to execute this action.' }, 403);
+  }
+  if (!policy.roles.includes(effectiveRole as WorkerOperatorRole)) {
+    await recordOperatorAccessDenial(db, user.user_id, effectiveRole, method + ' ' + url.pathname, 'role_denied');
+    return json({ error_code: 'RBAC_DENIED', required_role: policy.roles[0], user_role: effectiveRole,
+      message: 'You do not have permission to execute this action.' }, 403);
+  }
+  if (policy.requiresRecentReauth && authMode === 'session' && !requiresRecentReauth()) {
+    await recordOperatorAccessDenial(db, user.user_id, effectiveRole, method + ' ' + url.pathname, 'reauth_required');
+    return json({ error_code: 'REAUTH_REQUIRED', required_role: policy.roles[0], user_role: effectiveRole,
+      message: 'Re-authentication is required for this sensitive action.' }, 403);
+  }
+  if (authMode === 'header' && url.pathname.startsWith('/v1/me')) {
+    return json({ error_code: 'SESSION_REQUIRED', message: 'This endpoint requires an account session.' }, 401);
+  }
   if (url.pathname === '/v1/machines/summary' && method === 'GET') {
     if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
