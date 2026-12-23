@@ -89,7 +89,7 @@ async function trace(db:D1Database,input:Record<string,unknown>,privateKeyPem:st
  (trace_id,correlation_id,timestamp,policy_id,state_version,target_service,metrics_snapshot_json,condition_result,action_decision,action_parameters_json,confidence_score,triggered_by,signature_json)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(input.trace_id,input.correlation_id,input.timestamp,input.policy_id,input.state_version,input.target_service,JSON.stringify(input.metrics_snapshot),input.condition_result?1:0,input.action_decision,JSON.stringify(input.action_parameters),input.confidence_score,input.triggered_by,signatureJson).run();
 }
-export async function evaluatePolicyEngineOnD1(db:D1Database,request:PolicyEvaluationRequest,privateKeyPem:string):Promise<PolicyEvaluationResponse>{
+async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluationRequest,privateKeyPem:string):Promise<PolicyEvaluationResponse>{
  const now=request.timestamp??new Date().toISOString(),nowMs=Date.parse(now);
  if(!Number.isFinite(nowMs))throw new Error('Invalid policy evaluation timestamp');
  const correlation=request.correlation_id??crypto.randomUUID(),kill=request.kill_switch_enabled??true;
@@ -148,6 +148,40 @@ export async function evaluatePolicyEngineOnD1(db:D1Database,request:PolicyEvalu
  await appendOperatorAuditEventOnD1(db,'policy-engine','policy.evaluate','policy-engine',{environment:request.environment,triggered:triggered.length,blocked:blocked.length});
  return {evaluated_at:now,triggered_policy_ids_in_order:triggered,blocked_policy_ids:blocked,signed_commands:commands,states:state.services};
 }
+
+/**
+ * D1 has no interactive transaction spanning reads and writes. Serialize policy
+ * evaluations with a durable, leased row so concurrent Worker isolates cannot
+ * issue commands from the same stale runtime snapshot. A crashed isolate releases
+ * the lock automatically when its lease expires; contention fails closed.
+ */
+export async function evaluatePolicyEngineOnD1(
+  db: D1Database, request: PolicyEvaluationRequest, privateKeyPem: string
+): Promise<PolicyEvaluationResponse> {
+  const owner = crypto.randomUUID();
+  const now = new Date();
+  const nowIso = now.toISOString();
+  const leaseUntil = new Date(now.getTime() + 120_000).toISOString();
+  const acquired = await db.prepare(`
+    UPDATE policy_engine_execution_lock
+    SET owner_token = ?, lease_until_utc = ?
+    WHERE lock_id = 'policy-engine'
+      AND (owner_token IS NULL OR lease_until_utc IS NULL OR lease_until_utc <= ?)
+  `).bind(owner, leaseUntil, nowIso).run();
+  if ((acquired.meta?.changes ?? 0) !== 1) {
+    throw new Error('Policy evaluation is already running; retry shortly.');
+  }
+  try {
+    return await evaluatePolicyEngineUnlocked(db, request, privateKeyPem);
+  } finally {
+    await db.prepare(`
+      UPDATE policy_engine_execution_lock
+      SET owner_token = NULL, lease_until_utc = NULL
+      WHERE lock_id = 'policy-engine' AND owner_token = ?
+    `).bind(owner).run();
+  }
+}
+
 export async function getPolicyEngineStateOnD1(db:D1Database,environment:string,service:string):Promise<ServiceExecutionState|null>{
  const state=await loadState(db);return state.services[serviceKey(environment,service)]??null;
 }
