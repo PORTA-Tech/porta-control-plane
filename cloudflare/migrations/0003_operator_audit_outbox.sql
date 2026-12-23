@@ -92,3 +92,12 @@ CREATE TABLE IF NOT EXISTS audit_metrics (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_metrics_name
   ON audit_metrics (metric_name);
+
+CREATE TABLE IF NOT EXISTS config_ledger (
+  config_seq INTEGER PRIMARY KEY,
+  record_json TEXT NOT NULL,
+  hash TEXT NOT NULL,
+  applied_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_config_ledger_applied
+  ON config_ledger (applied_at_utc DESC);
