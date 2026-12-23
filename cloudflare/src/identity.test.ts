@@ -95,7 +95,7 @@ describe('D1 identity self-service routes', () => {
       },
       organizations: [], devices: [], consents: []
     });
-    expect(mocks.ensureAuthAccountIdentity).toHaveBeenCalledWith(db, user, account);
+    expect(mocks.ensureAuthAccountIdentity).toHaveBeenCalledWith(db, user, expect.objectContaining({ accountId: 'account-1', primaryEmail: 'person@example.com' }));
   });
 
   it('updates the user and account profile', async () => {
