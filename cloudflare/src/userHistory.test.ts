@@ -5,7 +5,7 @@ describe('D1 user history recomputation',()=>{
  it('writes a zero-data baseline for a new account',async()=>{
   const bind=vi.fn();
   const stmt:D1PreparedStatement={bind:vi.fn(()=>stmt),run:vi.fn(async()=>({success:true})),
-   first:vi.fn(async()=>null),all:vi.fn(async()=>({success:true,results:[]}))};
+   first:vi.fn(async()=>null),all:vi.fn(async <T=unknown>()=>({success:true,results:[] as T[]}))};
   const db:D1Database={prepare:vi.fn(()=>stmt)};
   const result=await recomputeUserHistoryOnD1(db,'acct-new');
   expect(result.daysOfData).toBe(0);
