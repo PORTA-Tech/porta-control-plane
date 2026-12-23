@@ -19,6 +19,19 @@ const summary = {
   lastAcceptedInputAgeSeconds: 5
 };
 describe('D1 fleet read models', () => {
+  it('does not borrow a membership role from a different organization', async () => {
+    vi.mocked(listMachineSummariesOnD1).mockResolvedValue([summary as never]);
+    vi.mocked(getAccount).mockResolvedValue(null);
+    vi.mocked(getOrganization).mockResolvedValue(null);
+    vi.mocked(getDeviceProfile).mockResolvedValue(null);
+    vi.mocked(listMembershipsForAccount).mockResolvedValue([
+      { accountId: 'account-1', orgId: 'other-org', status: 'active', role: 'admin' },
+      { accountId: 'account-1', orgId: 'org-1', status: 'invited', role: 'member' }
+    ] as never);
+    const [row] = await listJoinedMachineSummariesOnD1({} as D1Database);
+    expect(row?.role).toBe('member');
+  });
+
   it('joins machine summaries to account, organization, membership and device profiles', async () => {
     vi.mocked(listMachineSummariesOnD1).mockResolvedValue([summary as never]);
     vi.mocked(getAccount).mockResolvedValue({ displayName: 'User Name', primaryEmail: 'user@example.com' } as never);
