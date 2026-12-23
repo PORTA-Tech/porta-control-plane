@@ -18,7 +18,7 @@ Run locally from the repository root. Supply the database URL through your shell
 PORTA_CONTROL_PLANE_DATABASE_URL="$PORTA_CONTROL_PLANE_DATABASE_URL" node cloudflare/scripts/export-postgres.mjs --out ./migration-export
 ~~~
 
-The exporter opens a read-only repeatable-read transaction, reads the allowlisted PostgreSQL tables in bounded cursor batches, and writes one JSONL file per table plus a manifest containing row counts, column names, primary keys, and SHA-256 checksums. It also copies the four known .data audit/observability files when present. Missing tables/files are recorded explicitly. The private signer key is never copied.
+The exporter opens a read-only repeatable-read transaction, reads the allowlisted PostgreSQL tables in bounded cursor batches, and writes one JSONL file per table plus a manifest containing row counts, column names, primary keys, and SHA-256 checksums. It also copies the four known .data audit/observability files, policy-engine runtime state, and the public verification key when present. Missing tables/files are recorded explicitly. The private signer key is never copied.
 
 The export is a point-in-time snapshot of PostgreSQL. Quiesce writes or use a final delta/re-export immediately before cutover; do not treat an early snapshot as current production data.
 
@@ -56,11 +56,11 @@ Run the generated migration-export/reconcile-d1-counts.sql against the same stag
 npx wrangler d1 execute reporta-control-plane-staging --remote --file ./migration-export/reconcile-d1-counts.sql
 ~~~
 
-Compare every returned table count with manifest.json. A count match is necessary but not sufficient: the staging rehearsal must also verify key samples, account/device relationships, auth behavior, digest deduplication, report idempotency, and byte-for-byte equality of each sent_reports.page_html and page_token value. Never expose report contents or credentials in logs.
+Compare every returned table count with manifest.json. The expected counts for both PostgreSQL tables and mapped audit tables are written to reconcile-d1-expected.json. A count match is necessary but not sufficient: the staging rehearsal must also verify key samples, account/device relationships, auth behavior, digest deduplication, report idempotency, and byte-for-byte equality of each sent_reports.page_html and page_token value. Never expose report contents or credentials in logs.
 
 ## 5. Remaining work / explicit limitations
 
-- The four copied filesystem files are preserved in the snapshot but are not yet imported into D1. Their record formats need explicit mapping to the D1 decision-trace, command, alert, and observability tables, with signature verification and replay checks. Private signing keys remain outside the data migration.
+- The importer now maps decision traces, signed intervention commands, alert history, audit metrics, and policy runtime state into their corresponding D1 tables. Historical signatures are preserved, but signature verification/replay against the configured public key remains a staging gate. The public key is exported separately and must be fingerprint-checked before configuring the Worker. Private signing keys remain outside the data migration.
 - This exporter covers the PostgreSQL tables declared by the current fleet persistence layer. It does not export process-memory-only state, machine-local SQLite data, or arbitrary files outside the four audited .data paths.
 - Count SQL is generated automatically; exact row/key and frozen-report content reconciliation plus automated D1 result parsing still need to be added.
 - The scripts have not been run against a real production database or a provisioned Cloudflare D1 staging database in this repository workflow.
