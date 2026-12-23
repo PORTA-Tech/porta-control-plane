@@ -28,7 +28,7 @@ The export is a point-in-time snapshot of PostgreSQL. Quiesce writes or use a fi
 node cloudflare/scripts/verify-export.mjs --snapshot ./migration-export
 ~~~
 
-This recomputes every JSONL and copied-file checksum and row count, then writes reconcile-d1-counts.sql. A successful local check proves the export files match their manifest; it does not prove that D1 has been imported correctly.
+This recomputes every JSONL and copied-file checksum and row count, then writes reconcile-d1-counts.sql, reconcile-d1-keys-and-reports.sql, and reconcile-d1-expected.json. The expected file includes primary-key hashes and per-report frozen-HTML SHA-256/byte counts plus page tokens. A successful local check proves the export files match their manifest; it does not prove that D1 has been imported correctly.
 
 ## 3. Prepare and apply the D1 import
 
@@ -83,7 +83,7 @@ The rehearsal must use a dedicated test account/device and test recipient email.
 - The importer now maps decision traces, signed intervention commands, alert history, audit metrics, and policy runtime state into their corresponding D1 tables. Historical signatures are preserved, but signature verification/replay against the configured public key remains a staging gate. The public key is exported separately and must be fingerprint-checked before configuring the Worker. Private signing keys remain outside the data migration.
 - This exporter covers the PostgreSQL tables declared by the current fleet persistence layer. It does not export process-memory-only state, machine-local SQLite data, or arbitrary files outside the four audited .data paths.
 - Count SQL is generated automatically; exact row/key and frozen-report content reconciliation plus automated D1 result parsing still need to be added.
-- The scripts have not been run against a real production database or a provisioned Cloudflare D1 staging database in this repository workflow.
+- An offline fixture test now exercises JSONL verification, SQL generation, frozen report preservation, and the legacy audit-store mappings in CI. The scripts have not been run against a real production database or a provisioned Cloudflare D1 staging database in this repository workflow.
 - Desktop integration, staging Worker smoke tests, scheduled-job rehearsal, final delta sync, rollback rehearsal, and controlled cutover remain release gates.
 
 Keep Render and its PostgreSQL database intact until every release gate passes and cutover is explicitly approved.
