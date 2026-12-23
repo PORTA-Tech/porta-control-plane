@@ -60,7 +60,7 @@ const MAX_SCALE_PER_10_MIN=6, MAX_TRAFFIC_SHIFT_PER_HOUR=50, GLOBAL_INTERVENTION
 const canonical=(v:unknown):string=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.entries(v as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>JSON.stringify(k)+':'+canonical(x)).join(',')+'}';
 const uuid=(seed:string)=>{const h=Array.from(new Uint8Array(new TextEncoder().encode(seed))).map(x=>x.toString(16).padStart(2,'0')).join('').padEnd(32,'0');return crypto.randomUUID().replace(/-/g,'').slice(0,0)+h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
 function pemBytes(pem:string):ArrayBuffer {
- const b64=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g,'');
+ const b64=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,'');
  const raw=atob(b64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
  return bytes.buffer;
 }
