@@ -116,3 +116,24 @@ CREATE TABLE IF NOT EXISTS config_runtime_state (
   current_config_signature_valid INTEGER NOT NULL DEFAULT 0,
   applied_at_utc TEXT NULL
 );
+
+CREATE TABLE IF NOT EXISTS rollout_runtime_state (
+  state_id TEXT PRIMARY KEY CHECK (state_id = 'current'),
+  rollout_state TEXT NOT NULL CHECK (rollout_state IN ('IDLE','PROMOTING','MONITORING','HALTED','ROLLED_BACK','COOLDOWN')),
+  cooldown_until_utc TEXT NULL,
+  updated_at_utc TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS rollout_transitions (
+  transition_id TEXT PRIMARY KEY,
+  from_state TEXT NOT NULL,
+  to_state TEXT NOT NULL,
+  actor_id TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  at_utc TEXT NOT NULL,
+  changed INTEGER NOT NULL,
+  idempotent INTEGER NOT NULL,
+  accepted INTEGER NOT NULL,
+  error_code TEXT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_rollout_transitions_time
+  ON rollout_transitions (at_utc DESC);
