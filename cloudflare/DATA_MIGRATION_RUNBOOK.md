@@ -58,7 +58,27 @@ npx wrangler d1 execute reporta-control-plane-staging --remote --file ./migratio
 
 Compare every returned table count with manifest.json. The expected counts for both PostgreSQL tables and mapped audit tables are written to reconcile-d1-expected.json. A count match is necessary but not sufficient: the staging rehearsal must also verify key samples, account/device relationships, auth behavior, digest deduplication, report idempotency, and byte-for-byte equality of each sent_reports.page_html and page_token value. Never expose report contents or credentials in logs.
 
-## 5. Remaining work / explicit limitations
+## 5. Desktop integration and staging rehearsal
+
+The Windows client already reads PORTA_BACKEND_URL and requires an HTTPS base URL. Its ControlPlaneClient sends relative paths, so the staging build can point to the Worker without changing the production endpoint or adding a second API client. Do not change the environment of the production-installed service.
+
+For a separate staging install/build only, set PORTA_BACKEND_URL to the staging Worker URL configured in cloudflare/wrangler.jsonc:
+
+~~~powershell
+$env:PORTA_BACKEND_URL = "https://reporta-control-plane-staging.insideporta2.workers.dev"
+~~~
+
+Do not set PORTA_TLS_CERT_SHA256_PIN for the Cloudflare staging endpoint unless certificate pinning has been deliberately designed and tested for Cloudflare's certificate lifecycle. The client already enforces HTTPS.
+
+The desktop-to-Worker contract to exercise includes:
+- Device identity: POST /api/device/register, /api/device/link-account, /api/device/unlink-account.
+- Agent reporting: POST /api/agent/machine-summary, /api/agent/action-events, /api/agent/daily-stats, /api/agent/daily-digest, /api/agent/weekly-digest, /api/agent/narrative, plus heartbeat/presence/telemetry.
+- Client reports: GET /api/reports/sender; POST /api/reports/summary, /api/reports/preview, /api/reports/send; DELETE /api/reports/:reportId.
+- Public permanent report page: GET /r/:pageToken (verify actual route in the Worker before test).
+
+The rehearsal must use a dedicated test account/device and test recipient email. Verify registration and device credential storage, linked-account ownership, a full daily-stat upload, preview/send idempotency, unknown send outcome handling, delete behavior, permanent-link rendering after a Worker restart, and the same frozen HTML before/after import. Then run daily/weekly scheduled jobs with duplicate and failure cases. Record response status, latency, and non-sensitive correlation IDs only.
+
+## 6. Remaining work / explicit limitations
 
 - The importer now maps decision traces, signed intervention commands, alert history, audit metrics, and policy runtime state into their corresponding D1 tables. Historical signatures are preserved, but signature verification/replay against the configured public key remains a staging gate. The public key is exported separately and must be fingerprint-checked before configuring the Worker. Private signing keys remain outside the data migration.
 - This exporter covers the PostgreSQL tables declared by the current fleet persistence layer. It does not export process-memory-only state, machine-local SQLite data, or arbitrary files outside the four audited .data paths.
