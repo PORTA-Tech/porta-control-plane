@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {handleDailyDigest} from './dailyDigest.js';
+import {handleDailyDigest,runDailyDigestFallbackOnD1} from './dailyDigest.js';
 import type {D1Database,D1PreparedStatement} from './sentReports.js';
 const db:D1Database={prepare:()=>{throw new Error('database should not be queried for rejected requests');}};
 function request(body:Record<string,unknown>){return new Request('https://staging.example/api/agent/daily-digest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
@@ -53,4 +53,15 @@ it('sends a valid digest once and persists its daily stats',async()=>{
   expect(sql.some(q=>q.includes('INSERT INTO daily_stats'))).toBe(true);
   expect(sql.some(q=>q.includes('INSERT INTO user_history'))).toBe(true);
  }finally{vi.unstubAllGlobals();}
+});
+
+it('runs the fallback for the previous Dubai calendar day',async()=>{
+ vi.useFakeTimers();vi.setSystemTime(new Date('2026-12-23T20:30:00Z'));
+ const sql:string[]=[];
+ const stmt:D1PreparedStatement={bind:vi.fn(()=>stmt),run:vi.fn(async()=>({success:true,meta:{changes:0}})),
+  first:async <T=unknown>()=>null,all:async <T=unknown>()=>({success:true,results:[] as T[]})};
+ const testDb:D1Database={prepare:(q:string)=>{sql.push(q);return stmt;}};
+ await expect(runDailyDigestFallbackOnD1(testDb,{DB:testDb},new Date('2026-12-23T20:30:00Z')))
+  .resolves.toEqual({sent:0,skipped:0,failed:0});
+ expect(sql[0]).toContain('date_local=? AND tracked_seconds>=3600');
 });
