@@ -174,6 +174,7 @@ export async function evaluateSLOGatesOnD1(
   try {
     await clearElapsedCooldown(db,nowMs,now);
     const config = readConfig(env);
+    await db.prepare(`DELETE FROM slo_metric_samples WHERE cohort_id=? AND sampled_at_ms<?`).bind(cohort,nowMs-config.rollingWindowMs).run();
     await db.prepare(`INSERT INTO slo_metric_samples(sample_id,cohort_id,sampled_at_ms,window_start_utc,window_end_utc,metrics_json)
       VALUES(?,?,?,?,?,?)`).bind(crypto.randomUUID(),cohort,nowMs,metrics.windowStartUtc,metrics.windowEndUtc,JSON.stringify(metrics)).run();
     const result = await db.prepare(`SELECT metrics_json FROM slo_metric_samples
@@ -209,7 +210,11 @@ export async function evaluateSLOGatesOnD1(
       healthy_since_ms=excluded.healthy_since_ms,updated_at_utc=excluded.updated_at_utc`)
       .bind(cohort,state.tripped?1:0,state.healthySinceMs ?? null,now).run();
     let autoAction:AutoRollbackResultOnD1|undefined;
-    if (triggerAction) autoAction=await executeAutoRollback(db,actorId,'slo_breach',nowMs,now);
+    const currentRollout = await db.prepare(`SELECT rollout_state FROM rollout_runtime_state WHERE state_id='current'`)
+      .first<{rollout_state:string}>();
+    if (triggerAction && (currentRollout?.rollout_state === 'PROMOTING' || currentRollout?.rollout_state === 'MONITORING')) {
+      autoAction=await executeAutoRollback(db,actorId,'slo_breach',nowMs,now);
+    }
     const rollout = await db.prepare(`SELECT rollout_state FROM rollout_runtime_state WHERE state_id='current'`)
       .first<{rollout_state:string}>();
     const response:SLOGateDecisionOnD1 & {rolloutState:string;autoAction?:AutoRollbackResultOnD1} = {
