@@ -16,6 +16,10 @@ import { buildNarrativeLineOnD1, isNarrativeKind } from './src/narrative.js';
 import { handleWeeklyDigest } from './src/weeklyDigest.js';
 import { handleDailyDigest, runDailyDigestFallbackOnD1 } from './src/dailyDigest.js';
 import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './src/policyEngine.js';
+import { findAuthSessionRecordByToken } from './src/authSessions.js';
+import { findAuthUserRecordByUserId } from './src/authUsers.js';
+import { getAccount } from './src/identityStores.js';
+import { resolveAssignedRoleForUserOnD1 } from './src/rbacStore.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
@@ -55,6 +59,28 @@ function response(body: BodyInit | null, status: number, headers: HeadersInit = 
   const result = new Headers(SECURITY_HEADERS);
   new Headers(headers).forEach((value, key) => result.set(key, value));
   return new Response(body, { status, headers: result });
+}
+
+async function authorizeOperator(request: Request, env: Env, allowedRoles: string[]): Promise<boolean> {
+  const authorization = request.headers.get('authorization') ?? '';
+  const bearer = /^Bearer\\s+(.+)$/i.exec(authorization)?.[1]?.trim();
+  if (bearer) {
+    const session = await findAuthSessionRecordByToken(env.DB, bearer);
+    if (!session || session.session_type !== 'access' || session.revoked_at_utc ||
+        !Number.isFinite(Date.parse(session.expires_at_utc)) || Date.parse(session.expires_at_utc) <= Date.now()) return false;
+    const [user, account] = await Promise.all([
+      findAuthUserRecordByUserId(env.DB, session.user_id),
+      getAccount(env.DB, session.account_id)
+    ]);
+    if (!user || user.status !== 'active' || !account || account.status !== 'active') return false;
+    const role = await resolveAssignedRoleForUserOnD1(env.DB, session.user_id, user.role);
+    return allowedRoles.includes(role);
+  }
+  const configuredKey = env.PORTA_OPERATOR_KEY ?? '';
+  const suppliedKey = request.headers.get('x-operator-key') ?? '';
+  const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
+  const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
+  return !!configuredKey && suppliedKey === configuredKey && !!operatorId && allowedRoles.includes(role);
 }
 
 function notFound(): Response {
@@ -423,11 +449,9 @@ export default {
     }
 
     if (url.pathname === '/v1/policy/evaluate' && method === 'POST') {
-      const operatorKey = env.PORTA_OPERATOR_KEY ?? '';
-      const suppliedKey = request.headers.get('x-operator-key') ?? '';
-      const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
-      const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
-      if (!operatorKey || suppliedKey !== operatorKey || !operatorId || !['operator','admin'].includes(role)) {
+      let authorized = false;
+      try { authorized = await authorizeOperator(request, env, ['operator', 'admin']); } catch { authorized = false; }
+      if (!authorized) {
         return response(JSON.stringify({ error_code: 'RBAC_DENIED', message: 'Operator authentication and policy permission are required.' }), 403, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
@@ -475,11 +499,9 @@ export default {
     const policyStateParts = url.pathname.split('/');
     const policyStateMatch = policyStateParts.length === 6 && policyStateParts[1] === 'v1' && policyStateParts[2] === 'policy' && policyStateParts[3] === 'state' ? policyStateParts : null;
     if (policyStateMatch && method === 'GET' && /^[a-z0-9._-]+$/i.test(policyStateMatch[4] ?? '') && /^[a-z0-9._-]+$/i.test(policyStateMatch[5] ?? '')) {
-      const operatorKey = env.PORTA_OPERATOR_KEY ?? '';
-      const suppliedKey = request.headers.get('x-operator-key') ?? '';
-      const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
-      const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
-      if (!operatorKey || suppliedKey !== operatorKey || !operatorId || !['operator','admin','auditor'].includes(role)) {
+      let authorized = false;
+      try { authorized = await authorizeOperator(request, env, ['operator', 'admin', 'auditor']); } catch { authorized = false; }
+      if (!authorized) {
         return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
