@@ -208,3 +208,10 @@ Unlike the source's isolate-local cache and daily counter, the Worker uses D1 fo
 ### Daily and weekly digest log persistence
 
 The D1 layer now ports the separate daily and weekly digest logs, including upsert semantics, account-level sent checks, and bounded recent-log reads. Daily and weekly deduplication remain separate so a weekly message can never suppress a daily one. The actual send routes, email builders, server-side digest Cron, and message-rotation behavior are still outstanding.
+
+
+### Weekly digest delivery
+
+The Worker now ports the production weekly email builder and authenticated `POST /api/agent/weekly-digest` route. It validates the account and week dates, checks device/account access, uses a separate weekly log, reserves one send per account/week with a D1 claim (including stale-claim recovery), sends through Resend, and records the outcome. The weekly email builder is covered by the original production regression tests copied into the Cloudflare test suite.
+
+Daily digest delivery, the server-side daily fallback cron, and message rotation integration into the daily email builder remain outstanding.
