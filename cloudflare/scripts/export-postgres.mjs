@@ -73,6 +73,15 @@ try {
       ['public', table]
     );
     const columns = cols.rows.map(row => row.column_name);
+    const pkResult = await client.query(
+      `SELECT kcu.column_name FROM information_schema.table_constraints tc
+       JOIN information_schema.key_column_usage kcu
+         ON tc.constraint_name=kcu.constraint_name AND tc.table_schema=kcu.table_schema
+       WHERE tc.table_schema=$1 AND tc.table_name=$2 AND tc.constraint_type='PRIMARY KEY'
+       ORDER BY kcu.ordinal_position`,
+      ['public', table]
+    );
+    const primaryKey = pkResult.rows.map(row => row.column_name);
     const target = path.join(outDir, `${table}.jsonl`);
     const stream = createWriteStream(target, { encoding: 'utf8', flags: 'w' });
     const digest = createHash('sha256');
@@ -93,7 +102,7 @@ try {
     stream.end();
     await once(stream, 'finish');
     manifest.tables[table] = {
-      present: true, rowCount, columns, sha256: digest.digest('hex')
+      present: true, rowCount, columns, primaryKey, sha256: digest.digest('hex')
     };
     process.stdout.write(`Exported ${table}: ${rowCount} rows\\n`);
   }
