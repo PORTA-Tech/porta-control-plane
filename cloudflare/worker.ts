@@ -6,7 +6,7 @@ import { handleIdentity } from './src/identity.js';
 import { requireDeviceAuth, attachDeviceIdentity, allowDeviceAccountAccess } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
 import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice, appendUptimeSampleOnD1, reconcileActionEventDeviceOnD1 } from './src/machineSummaries.js';
-import { recordHeartbeatOnD1, recordTelemetryBatchOnD1 } from './src/agentPresence.js';
+import { recordHeartbeatOnD1, recordTelemetryBatchOnD1, listPresenceOnD1 } from './src/agentPresence.js';
 import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
 import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.js';
 import { getKnownCategories, queueUnknownCategories } from './src/appCategoryLabelStore.js';
@@ -286,6 +286,19 @@ export default {
       } catch {
         return response(JSON.stringify({error:'internal error'}),500,{
           'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      }
+    }
+
+    if (method === 'GET' && url.pathname === '/api/agent/presence') {
+      try {
+        const presence = await listPresenceOnD1(env.DB);
+        return response(JSON.stringify(presence), 200, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
       }
     }
