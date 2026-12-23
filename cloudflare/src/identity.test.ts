@@ -257,6 +257,12 @@ describe('D1 identity self-service routes', () => {
     const path = await handleIdentity(request('/v1/adapter/promotion-path'), db, { CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED: 'true' });
     expect(path?.status).toBe(200);
     await expect(path?.json()).resolves.toMatchObject({ allowed_to_advance: true, next_stage: 'LIMITED' });
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const advanced = await handleIdentity(request('/v1/adapter/promotion-path', 'POST'), db, { CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED: 'true' });
+    expect(advanced?.status).toBe(200);
+    expect(mocks.writeAdapterControlsOnD1).toHaveBeenCalledWith(db, expect.objectContaining({
+      promotionStage: 'LIMITED', allowedCohorts: ['canary-1','canary-5']
+    }), user.user_id, false);
     mocks.listOperatorAuditEventsOnD1.mockResolvedValue([{ eventId: 'event-1', actorId: 'operator-1', action: 'adapter.promotion_advanced', occurredAtUtc: '2026-12-23T08:00:00.000Z', metadata: { cohort: 'canary-1' } }]);
     const replay = await handleIdentity(request('/v1/adapter/replay-log?cohort=canary-1'), db, {});
     expect(replay?.status).toBe(200);
