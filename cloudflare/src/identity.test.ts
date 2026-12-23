@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   authenticateAccountSession: vi.fn(),
   resolveAssignedRoleForUserOnD1: vi.fn(),
   listOperatorAuditEventsOnD1: vi.fn(), getAuditOutboxStatusOnD1: vi.fn(), dispatchAuditOutboxOnD1: vi.fn(),
+  listRecentDeviceCredentialIssuancesOnD1: vi.fn(), listSecurityEventsOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -53,6 +54,8 @@ vi.mock('./operatorAuditStore.js', () => ({
   listOperatorAuditEventsOnD1: mocks.listOperatorAuditEventsOnD1,
   getAuditOutboxStatusOnD1: mocks.getAuditOutboxStatusOnD1,
   dispatchAuditOutboxOnD1: mocks.dispatchAuditOutboxOnD1,
+  listRecentDeviceCredentialIssuancesOnD1: mocks.listRecentDeviceCredentialIssuancesOnD1,
+  listSecurityEventsOnD1: mocks.listSecurityEventsOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
@@ -93,6 +96,8 @@ describe('D1 identity self-service routes', () => {
     mocks.listOperatorAuditEventsOnD1.mockResolvedValue([]);
     mocks.getAuditOutboxStatusOnD1.mockResolvedValue({ queued: 3, delivered: 2, pending: 1 });
     mocks.dispatchAuditOutboxOnD1.mockResolvedValue({ scanned: 1, delivered: 1, skipped: 0, failed: 0 });
+    mocks.listRecentDeviceCredentialIssuancesOnD1.mockResolvedValue([]);
+    mocks.listSecurityEventsOnD1.mockResolvedValue([]);
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
@@ -147,6 +152,29 @@ describe('D1 identity self-service routes', () => {
     const response = await handleIdentity(request('/v1/audit/events'), db);
     expect(response?.status).toBe(403);
     expect(mocks.listOperatorAuditEventsOnD1).not.toHaveBeenCalled();
+  });
+
+  it('serves security events and device credential issuance logs to auditors', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('auditor');
+    const events = await handleIdentity(request('/v1/security/events?window=24h'), db);
+    expect(events?.status).toBe(200);
+    expect(mocks.listSecurityEventsOnD1).toHaveBeenCalledWith(db, '24h');
+    const issuances = await handleIdentity(request('/v1/security/device-credential-issuances?deviceId=device-1&limit=50'), db);
+    expect(issuances?.status).toBe(200);
+    expect(mocks.listRecentDeviceCredentialIssuancesOnD1).toHaveBeenCalledWith(db, 'device-1', 50);
+  });
+
+  it('restricts permissions matrix details for non-admin non-auditor roles', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({
+      rows: [{ role: 'viewer', read: true, write: false, override: false, sensitive_actions: ['hidden'] }],
+      source: 'control_plane_rbac', updated_at_utc: '2026-12-23T08:00:00.000Z'
+    });
+    const response = await handleIdentity(request('/v1/security/permissions-matrix'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      visibility: 'restricted', scoped_role: 'viewer', rows: [{ sensitive_actions: [] }]
+    });
   });
 
   it('serves the security roles and permission matrix', async () => {
