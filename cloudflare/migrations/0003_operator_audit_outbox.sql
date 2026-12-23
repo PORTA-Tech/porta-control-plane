@@ -82,3 +82,13 @@ CREATE INDEX IF NOT EXISTS idx_audit_decision_traces_time
   ON audit_decision_traces (timestamp DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_decision_traces_correlation
   ON audit_decision_traces (correlation_id);
+
+CREATE TABLE IF NOT EXISTS audit_metrics (
+  metric_key TEXT PRIMARY KEY,
+  metric_name TEXT NOT NULL,
+  value REAL NOT NULL,
+  labels_json TEXT NOT NULL,
+  updated_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_metrics_name
+  ON audit_metrics (metric_name);
