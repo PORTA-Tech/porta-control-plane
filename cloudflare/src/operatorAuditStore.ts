@@ -326,6 +326,11 @@ function canonicalizeAuditValue(value: unknown): string {
   const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
   return '{' + entries.map(([key, item]) => JSON.stringify(key) + ':' + canonicalizeAuditValue(item)).join(',') + '}';
 }
+function asAuditArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
+}
 function decodePemBytes(pem: string): Uint8Array {
   const base64 = pem.replace(/-----BEGIN PUBLIC KEY-----/g, '').replace(/-----END PUBLIC KEY-----/g, '').replace(/\s/g, '');
   const binary = atob(base64);
@@ -334,12 +339,12 @@ function decodePemBytes(pem: string): Uint8Array {
 async function verifyDecisionSignature(payload: unknown, signature: string, publicKeyPem: string): Promise<boolean> {
   try {
     if (!publicKeyPem.trim()) return false;
-    const key = await crypto.subtle.importKey('spki', decodePemBytes(publicKeyPem), { name: 'Ed25519' }, false, ['verify']);
+    const key = await crypto.subtle.importKey('spki', asAuditArrayBuffer(decodePemBytes(publicKeyPem)), { name: 'Ed25519' }, false, ['verify']);
     const canonical = canonicalizeAuditValue(payload);
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)));
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', asAuditArrayBuffer(new TextEncoder().encode(canonical))));
     const hashHex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
     const signatureBytes = Uint8Array.from(atob(signature), character => character.charCodeAt(0));
-    return await crypto.subtle.verify({ name: 'Ed25519' }, key, signatureBytes, new TextEncoder().encode(hashHex));
+    return await crypto.subtle.verify({ name: 'Ed25519' }, key, asAuditArrayBuffer(signatureBytes), asAuditArrayBuffer(new TextEncoder().encode(hashHex)));
   } catch { return false; }
 }
 export async function verifyDecisionTraceOnD1(
