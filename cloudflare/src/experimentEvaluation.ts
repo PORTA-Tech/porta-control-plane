@@ -432,15 +432,20 @@ async function ensureRuntime(db: D1Database, definition: ExperimentDefinition, a
   return runtime;
 }
 async function persistRuntime(db: D1Database, runtime: ExperimentRuntime, actorId: string): Promise<void> {
-  await db.prepare(`INSERT INTO experiments(experiment_id,runtime_key,definition_json,last_verdict,state,events_json,updated_at_utc)
+  const writes = [db.prepare(`INSERT INTO experiments(experiment_id,runtime_key,definition_json,last_verdict,state,events_json,updated_at_utc)
     VALUES(?,?,?,?,?,?,?) ON CONFLICT(experiment_id) DO UPDATE SET definition_json=excluded.definition_json,
     last_verdict=excluded.last_verdict,state=excluded.state,events_json=excluded.events_json,updated_at_utc=excluded.updated_at_utc`)
     .bind(runtime.experimentId, runtime.key, JSON.stringify(runtime.definition), runtime.lastVerdict, runtime.state,
-      JSON.stringify(runtime.events), new Date().toISOString()).run();
+      JSON.stringify(runtime.events), new Date().toISOString())];
   for (const event of runtime.events) {
-    await db.prepare(`INSERT OR IGNORE INTO experiment_lifecycle_events(event_id,experiment_id,type,occurred_at_utc,message,verdict,actor_id)
+    writes.push(db.prepare(`INSERT OR IGNORE INTO experiment_lifecycle_events(event_id,experiment_id,type,occurred_at_utc,message,verdict,actor_id)
       VALUES(?,?,?,?,?,?,?)`).bind(event.event_id, runtime.experimentId, event.type, event.occurred_at_utc,
-      event.message, event.verdict ?? null, actorId).run();
+      event.message, event.verdict ?? null, actorId));
+  }
+  if (!db.batch) throw new Error('D1 batch support is required for atomic experiment persistence');
+  const results = await db.batch(writes);
+  if (results.length !== writes.length || results.some(result => !result.success)) {
+    throw new Error('Experiment runtime and lifecycle events could not be committed atomically');
   }
 }
 
