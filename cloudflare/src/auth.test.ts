@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  createAuthSessionRecord: vi.fn(),
+  findAuthUserRecordByUserId: vi.fn(),
+  verifyAuthUserPasswordOnD1: vi.fn(),
+  getAccount: vi.fn(),
+  getAccountByPrimaryEmail: vi.fn(),
+  upsertAccount: vi.fn()
+}));
+
+vi.mock('./authSessions.js', () => ({ createAuthSessionRecord: mocks.createAuthSessionRecord }));
+vi.mock('./authUsers.js', () => ({
+  findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
+  verifyAuthUserPasswordOnD1: mocks.verifyAuthUserPasswordOnD1
+}));
+vi.mock('./identityStores.js', () => ({
+  getAccount: mocks.getAccount,
+  getAccountByPrimaryEmail: mocks.getAccountByPrimaryEmail,
+  upsertAccount: mocks.upsertAccount
+}));
+
+import { handleAuth } from './auth.js';
+import type { D1Database } from './sentReports.js';
+
+const user = {
+  account_id: 'account-123',
+  user_id: 'person@example.com',
+  password_hash: 'not-returned',
+  password_algo: 'scrypt-v1',
+  role: 'developer' as const,
+  source: 'custom' as const,
+  display_name: 'Person',
+  status: 'active' as const,
+  created_at: '2026-01-01T00:00:00.000Z',
+  updated_at: '2026-01-01T00:00:00.000Z'
+};
+
+function request(body: unknown): Request {
+  return new Request('https://reporta.example/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+}
+
+describe('D1 login route', () => {
+  const db = {} as D1Database;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
+    mocks.verifyAuthUserPasswordOnD1.mockResolvedValue(user);
+    mocks.getAccount.mockResolvedValue(null);
+    mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
+    mocks.upsertAccount.mockResolvedValue(undefined);
+    mocks.createAuthSessionRecord.mockImplementation(async (_db, input) => ({
+      session_id: input.session_id,
+      account_id: input.account_id,
+      user_id: input.user_id,
+      role: input.role,
+      display_name: input.display_name,
+      session_type: input.session_type ?? 'access',
+      refresh_family_id: input.refresh_family_id ?? null,
+      issued_at_utc: input.issued_at_utc,
+      expires_at_utc: input.expires_at_utc,
+      reauth_expires_at_utc: input.reauth_expires_at_utc,
+      created_at_utc: input.issued_at_utc,
+      updated_at_utc: input.issued_at_utc
+    }));
+  });
+
+  it('rejects missing credentials using the existing validation response', async () => {
+    const response = await handleAuth(request({ user_id: 'person@example.com' }), { DB: db });
+    expect(response?.status).toBe(400);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'VALIDATION_ERROR' });
+    expect(mocks.createAuthSessionRecord).not.toHaveBeenCalled();
+  });
+
+  it('returns invalid credentials for an existing user with a wrong password', async () => {
+    mocks.verifyAuthUserPasswordOnD1.mockResolvedValue(null);
+    const response = await handleAuth(request({ user_id: 'person@example.com', password: 'wrong' }), { DB: db });
+    expect(response?.status).toBe(401);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'INVALID_CREDENTIALS' });
+    expect(mocks.createAuthSessionRecord).not.toHaveBeenCalled();
+  });
+
+  it('creates an access session and returns the established login response shape', async () => {
+    const response = await handleAuth(request({ user_id: 'person@example.com', password: 'correct' }), { DB: db });
+    expect(response?.status).toBe(200);
+    const body = await response?.json() as Record<string, any>;
+    expect(body).toMatchObject({
+      token_type: 'Bearer',
+      user: {
+        account_id: 'account-123',
+        user_id: 'person@example.com',
+        role: 'developer',
+        display_name: 'Person'
+      }
+    });
+    expect(typeof body.access_token).toBe('string');
+    expect(body.access_token).toHaveLength(43);
+    expect(body.refresh_token).toBeUndefined();
+    expect(mocks.createAuthSessionRecord).toHaveBeenCalledTimes(1);
+    expect(mocks.createAuthSessionRecord.mock.calls[0]?.[1]).toMatchObject({
+      session_type: 'access',
+      account_id: 'account-123',
+      user_id: 'person@example.com'
+    });
+    expect(JSON.stringify(body)).not.toContain('password_hash');
+    expect(JSON.stringify(body)).not.toContain('not-returned');
+  });
+
+  it('only issues a refresh token when explicitly requested', async () => {
+    const response = await handleAuth(request({
+      user_id: 'person@example.com', password: 'correct', issue_refresh_token: true
+    }), { DB: db });
+    const body = await response?.json() as Record<string, any>;
+    expect(typeof body.refresh_token).toBe('string');
+    expect(body.refresh_expires_at_utc).toBeTruthy();
+    expect(mocks.createAuthSessionRecord).toHaveBeenCalledTimes(2);
+    expect(mocks.createAuthSessionRecord.mock.calls[1]?.[1]).toMatchObject({
+      session_type: 'refresh',
+      refresh_family_id: expect.any(String)
+    });
+  });
+
+  it('returns USER_NOT_FOUND when the account does not exist', async () => {
+    mocks.findAuthUserRecordByUserId.mockResolvedValue(null);
+    mocks.verifyAuthUserPasswordOnD1.mockResolvedValue(null);
+    const response = await handleAuth(request({ username: 'missing@example.com', password: 'x' }), { DB: db });
+    expect(response?.status).toBe(401);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'USER_NOT_FOUND' });
+  });
+});
