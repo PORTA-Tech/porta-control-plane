@@ -48,7 +48,7 @@ await mkdir(outDir, { recursive: true });
 const client = new Client({
   connectionString: databaseUrl,
   ssl: /render\.com/i.test(databaseUrl) || /sslmode=require/i.test(databaseUrl)
-    ? { rejectUnauthorized: false } : undefined
+    ? { rejectUnauthorized: true } : undefined
 });
 const manifest = {
   format: 'reporta-postgres-export-v1',
