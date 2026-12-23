@@ -370,6 +370,11 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
         ...account, displayName, avatarUrl: avatarUrl ?? null, updatedAt: new Date().toISOString()
       });
     }
+    await updateAuthSessionRecord(env.DB, {
+      session_id: session.session_id, display_name: updated.display_name,
+      avatar_url: updated.avatar_url ?? null, auth_provider: updated.auth_provider ?? null,
+      updated_at_utc: new Date().toISOString()
+    });
     return json({ ok: true, user: {
       account_id: updated.account_id, user_id: updated.user_id, role: updated.role,
       display_name: updated.display_name, ...(updated.avatar_url ? { avatar_url: updated.avatar_url } : {}),
@@ -445,10 +450,25 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
     if (!Number.isFinite(expiry) || expiry <= Date.now()) {
       return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
     }
+    const currentUser = await findAuthUserRecordByUserId(env.DB, session.user_id);
+    if (!currentUser || currentUser.status !== 'active') {
+      return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    }
+    const currentSession = session.role !== currentUser.role ||
+      session.display_name !== currentUser.display_name ||
+      (session.avatar_url ?? null) !== (currentUser.avatar_url ?? null) ||
+      (session.auth_provider ?? null) !== (currentUser.auth_provider ?? null)
+      ? await updateAuthSessionRecord(env.DB, {
+          session_id: session.session_id, role: currentUser.role,
+          display_name: currentUser.display_name, avatar_url: currentUser.avatar_url ?? null,
+          auth_provider: currentUser.auth_provider ?? null, updated_at_utc: new Date().toISOString()
+        })
+      : session;
+    if (!currentSession) return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
     return json({
-      ...sessionUser(session), issued_at_utc: session.issued_at_utc,
-      session_expires_at_utc: session.expires_at_utc,
-      reauth_expires_at_utc: session.reauth_expires_at_utc
+      ...sessionUser(currentSession), issued_at_utc: currentSession.issued_at_utc,
+      session_expires_at_utc: currentSession.expires_at_utc,
+      reauth_expires_at_utc: currentSession.reauth_expires_at_utc
     });
   }
 
