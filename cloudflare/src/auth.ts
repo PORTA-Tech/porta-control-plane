@@ -501,7 +501,14 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
   }
 
   const accountId = await materializeAccount(env.DB, user);
+  const accountProfile = await getAccount(env.DB, accountId);
+  if (!accountProfile || accountProfile.status !== 'active') {
+    return json({ error_code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }, 403);
+  }
   const now = new Date();
+  await updateAuthUserRecord(env.DB, {
+    user_id: user.user_id, last_login_at: now.toISOString(), updated_at: now.toISOString()
+  });
   const issuedAt = now.toISOString();
   const accessExpiry = addMinutes(now, positiveMinutes(env.AUTH_SESSION_TTL_MINUTES, 30 * 24 * 60));
   const reauthExpiry = addMinutes(now, positiveMinutes(env.AUTH_REAUTH_TTL_MINUTES, 10));
