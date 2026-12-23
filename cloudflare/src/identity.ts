@@ -1,0 +1,141 @@
+import type { AccountProfile, DeviceProfile } from '@porta/api-contracts';
+import { findAuthUserRecordByUserId, updateAuthUserRecord } from './authUsers.js';
+import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountIdentity, listMembershipsForAccount, getOrganization, listConsentRecordsForAccount } from './identityStores.js';
+import { getDeviceProfile, listDeviceProfilesForAccount, upsertDeviceProfile } from './devices.js';
+import type { D1Database } from './sentReports.js';
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+  });
+}
+
+async function accountForUser(db: D1Database, userId: string): Promise<{ user: NonNullable<Awaited<ReturnType<typeof findAuthUserRecordByUserId>>>; account: AccountProfile } | null> {
+  const user = await findAuthUserRecordByUserId(db, userId);
+  if (!user || user.status !== 'active') return null;
+  const existing = await getAccount(db, user.account_id) ?? await getAccountByPrimaryEmail(db, user.user_id);
+  const now = new Date().toISOString();
+  const account: AccountProfile = {
+    accountId: existing?.accountId ?? user.account_id,
+    displayName: user.display_name,
+    primaryEmail: existing?.primaryEmail ?? user.user_id,
+    emailVerified: existing?.emailVerified ?? false,
+    avatarUrl: user.avatar_url ?? existing?.avatarUrl ?? null,
+    status: existing?.status ?? 'active',
+    authProvider: user.auth_provider ?? existing?.authProvider ?? 'local',
+    lastLoginAt: existing?.lastLoginAt ?? null,
+    createdAt: existing?.createdAt ?? now,
+    updatedAt: now
+  };
+  if (account.status !== 'active') return null;
+  await upsertAccount(db, account);
+  await ensureAuthAccountIdentity(db, user, account);
+  return { user, account };
+}
+
+function parseBearer(request: Request): string | null {
+  const value = request.headers.get('authorization') ?? '';
+  const match = /^Bearer\s+(.+)$/i.exec(value);
+  return match?.[1]?.trim() || null;
+}
+
+export async function handleIdentity(request: Request, db: D1Database): Promise<Response | null> {
+  const url = new URL(request.url);
+  const method = request.method.toUpperCase();
+  if (!url.pathname.startsWith('/v1/')) return null;
+  const token = parseBearer(request);
+  if (!token) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
+  const { authenticateAccountSession } = await import('./deviceIdentity.js');
+  const identity = await authenticateAccountSession(db, token);
+  if (!identity) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
+  const context = await accountForUser(db, identity.userId);
+  if (!context || context.account.accountId !== identity.accountId) {
+    return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+  }
+  const { user, account } = context;
+
+  if (url.pathname === '/v1/me' && method === 'GET') {
+    const memberships = await listMembershipsForAccount(db, account.accountId);
+    const organizations = await Promise.all(memberships.map(async membership => ({
+      membership, organization: await getOrganization(db, membership.orgId)
+    })));
+    const devices = await listDeviceProfilesForAccount(db, account.accountId);
+    const consents = await listConsentRecordsForAccount(db, account.accountId);
+    return json({ account, organizations, devices, consents });
+  }
+
+  if (url.pathname === '/v1/me/profile' && method === 'PATCH') {
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>;
+    } catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+    const displayName = typeof payload.display_name === 'string' ? payload.display_name.trim() : user.display_name;
+    if (!displayName) return json({ error_code: 'VALIDATION_ERROR', message: 'display_name is required.' }, 400);
+    let avatarUrl: string | null = user.avatar_url ?? null;
+    if (payload.avatar_url === null) avatarUrl = null;
+    else if (typeof payload.avatar_url === 'string') {
+      const value = payload.avatar_url.trim();
+      if (value) {
+        try {
+          const parsed = new URL(value);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('invalid protocol');
+        } catch { return json({ error_code: 'VALIDATION_ERROR', message: 'avatar_url must be http/https URL.' }, 400); }
+        avatarUrl = value;
+      } else avatarUrl = null;
+    }
+    const updated = await updateAuthUserRecord(db, {
+      user_id: user.user_id, display_name: displayName, avatar_url: avatarUrl,
+      updated_at: new Date().toISOString()
+    });
+    if (!updated) return json({ error_code: 'USER_NOT_FOUND', message: 'User not found.' }, 404);
+    let primaryEmail = account.primaryEmail;
+    const requestedEmail = typeof payload.primary_email === 'string'
+      ? payload.primary_email.trim().toLowerCase() : '';
+    if (requestedEmail && requestedEmail.includes('@') && requestedEmail !== account.primaryEmail) {
+      const conflict = await getAccountByPrimaryEmail(db, requestedEmail);
+      if (conflict && conflict.accountId !== account.accountId) {
+        const now = new Date().toISOString();
+        await upsertAccount(db, {
+          ...conflict, primaryEmail: `displaced-${conflict.accountId}@porta.internal`, updatedAt: now
+        });
+      }
+      primaryEmail = requestedEmail;
+    }
+    const updatedAccount: AccountProfile = {
+      ...account, displayName, avatarUrl, primaryEmail, updatedAt: new Date().toISOString()
+    };
+    await upsertAccount(db, updatedAccount);
+    return json({ ok: true, account: updatedAccount });
+  }
+
+  if (url.pathname === '/v1/me/organizations' && method === 'GET') {
+    const memberships = await listMembershipsForAccount(db, account.accountId);
+    return json(await Promise.all(memberships.map(async membership => ({
+      membership, organization: await getOrganization(db, membership.orgId)
+    }))));
+  }
+
+  if (url.pathname === '/v1/me/devices' && method === 'GET') {
+    return json(await listDeviceProfilesForAccount(db, account.accountId));
+  }
+
+  const deviceMatch = /^\/v1\/me\/devices\/([^/]+)\/(revoke|unlink)$/.exec(url.pathname);
+  if (deviceMatch && method === 'POST') {
+    const deviceId = decodeURIComponent(deviceMatch[1] ?? '');
+    if (!deviceId) return json({ error_code: 'VALIDATION_ERROR', message: 'deviceId is required.' }, 400);
+    const device = await getDeviceProfile(db, deviceId);
+    if (!device || device.currentAccountId !== account.accountId) {
+      return json({ error_code: 'DEVICE_NOT_FOUND', message: 'Device not found for this account.' }, 404);
+    }
+    const now = new Date().toISOString();
+    const updated: DeviceProfile = deviceMatch[2] === 'revoke'
+      ? { ...device, status: 'revoked', revokedAt: device.revokedAt ?? now, updatedAt: now }
+      : { ...device, status: 'unlinked', orgId: null, currentAccountId: null, lastSeenAt: now, updatedAt: now };
+    await upsertDeviceProfile(db, updated);
+    return json({ ok: true, device: updated });
+  }
+
+  return null;
+}
