@@ -280,3 +280,82 @@ export async function resolveAuditAlertOnD1(db: D1Database, alertId: string): Pr
     ).run();
   return resolved;
 }
+
+export type DecisionActionOnD1 = 'intervene' | 'skip' | 'cooldown' | 'blocked';
+export interface DecisionTraceOnD1 {
+  trace_id: string; correlation_id: string; timestamp: string; policy_id: string;
+  state_version: number; target_service: string;
+  metrics_snapshot: Record<string, string | number | boolean>;
+  condition_result: boolean; action_decision: DecisionActionOnD1;
+  action_parameters: Record<string, string | number | boolean>; confidence_score: number;
+  triggered_by: string;
+  signature: { algorithm: 'Ed25519'; key_id: 'cp-root-key-01'; signature: string };
+}
+export interface ReplayVerificationOnD1 {
+  trace_id: string; result: 'match' | 'mismatch';
+  differences: Array<{ field_name: string; expected_value: unknown; actual_value: unknown }>;
+  signature_verification: 'verified' | 'invalid';
+}
+interface DecisionTraceRow {
+  trace_id: string; correlation_id: string; timestamp: string; policy_id: string; state_version: number;
+  target_service: string; metrics_snapshot_json: string; condition_result: number; action_decision: DecisionActionOnD1;
+  action_parameters_json: string; confidence_score: number; triggered_by: string; signature_json: string;
+}
+function mapDecisionTrace(row: DecisionTraceRow): DecisionTraceOnD1 {
+  return {
+    trace_id: row.trace_id, correlation_id: row.correlation_id, timestamp: row.timestamp,
+    policy_id: row.policy_id, state_version: row.state_version, target_service: row.target_service,
+    metrics_snapshot: JSON.parse(row.metrics_snapshot_json) as DecisionTraceOnD1['metrics_snapshot'],
+    condition_result: Boolean(row.condition_result), action_decision: row.action_decision,
+    action_parameters: JSON.parse(row.action_parameters_json) as DecisionTraceOnD1['action_parameters'],
+    confidence_score: row.confidence_score, triggered_by: row.triggered_by,
+    signature: JSON.parse(row.signature_json) as DecisionTraceOnD1['signature']
+  };
+}
+export async function listDecisionTracesOnD1(db: D1Database, limit = 200): Promise<DecisionTraceOnD1[]> {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(10000, Math.trunc(limit))) : 200;
+  const result = await db.prepare(`SELECT trace_id, correlation_id, timestamp, policy_id, state_version,
+    target_service, metrics_snapshot_json, condition_result, action_decision, action_parameters_json,
+    confidence_score, triggered_by, signature_json FROM audit_decision_traces
+    ORDER BY timestamp DESC LIMIT ?`).bind(safeLimit).all<DecisionTraceRow>();
+  return (result.results ?? []).map(mapDecisionTrace).reverse();
+}
+function canonicalizeAuditValue(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonicalizeAuditValue).join(',') + ']';
+  const entries = Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b));
+  return '{' + entries.map(([key, item]) => JSON.stringify(key) + ':' + canonicalizeAuditValue(item)).join(',') + '}';
+}
+function decodePemBytes(pem: string): Uint8Array {
+  const base64 = pem.replace(/-----BEGIN PUBLIC KEY-----/g, '').replace(/-----END PUBLIC KEY-----/g, '').replace(/\s/g, '');
+  const binary = atob(base64);
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+async function verifyDecisionSignature(payload: unknown, signature: string, publicKeyPem: string): Promise<boolean> {
+  try {
+    if (!publicKeyPem.trim()) return false;
+    const key = await crypto.subtle.importKey('spki', decodePemBytes(publicKeyPem), { name: 'Ed25519' }, false, ['verify']);
+    const canonical = canonicalizeAuditValue(payload);
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(canonical)));
+    const hashHex = Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+    const signatureBytes = Uint8Array.from(atob(signature), character => character.charCodeAt(0));
+    return await crypto.subtle.verify({ name: 'Ed25519' }, key, signatureBytes, new TextEncoder().encode(hashHex));
+  } catch { return false; }
+}
+export async function verifyDecisionTraceOnD1(
+  db: D1Database, traceId: string, publicKeyPem: string
+): Promise<ReplayVerificationOnD1> {
+  const trace = (await listDecisionTracesOnD1(db, 10000)).find(item => item.trace_id === traceId);
+  if (!trace) return { trace_id: traceId, result: 'mismatch',
+    differences: [{ field_name: 'trace_id', expected_value: 'existing_trace', actual_value: 'missing' }],
+    signature_verification: 'invalid' };
+  const { signature, ...unsigned } = trace;
+  const signatureOk = await verifyDecisionSignature(unsigned, signature.signature, publicKeyPem);
+  const expected: DecisionActionOnD1 = trace.condition_result ? 'intervene' : 'skip';
+  const differences: ReplayVerificationOnD1['differences'] = [];
+  if (trace.action_decision !== expected && trace.action_decision !== 'cooldown' && trace.action_decision !== 'blocked') {
+    differences.push({ field_name: 'action_decision', expected_value: expected, actual_value: trace.action_decision });
+  }
+  return { trace_id: trace.trace_id, result: differences.length === 0 && signatureOk ? 'match' : 'mismatch',
+    differences, signature_verification: signatureOk ? 'verified' : 'invalid' };
+}
