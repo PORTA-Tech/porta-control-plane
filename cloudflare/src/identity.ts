@@ -715,7 +715,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
           .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
         return json(rows);
       }
-      return json(events);
+      return json(url.pathname.endsWith('/rollout-events') ? events.reverse() : events);
     }
     return json({ error: 'Route not yet migrated' }, 501);
   }
