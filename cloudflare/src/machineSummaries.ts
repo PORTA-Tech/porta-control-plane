@@ -28,8 +28,7 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
   if (!requiredStrings.every(k => nonEmpty(p[k]))) return null;
   const requiredBooleans = ['agentRunning','userSessionConnected','activityDetected','keyboardSignalActive','mouseSignalActive','backendConnected','localApiAuthReady','dbMigrationFailed','deepWorkActive','overloadActive','breakNeeded','partialData'];
   if (!requiredBooleans.every(k => typeof p[k] === 'boolean')) return null;
-  const requiredNumbers = ['focusEpisodeQuality','focusEpisodeSeconds','pressureLevel','pressureConfidence','modelConfidence'];
-  if (!requiredNumbers.every(k => finite(p[k]))) return null;
+  if (!finite(p.modelConfidence)) return null;
   if (!Array.isArray(p.missingMajorChannels) || !p.missingMajorChannels.every(x => typeof x === 'string')) return null;
   const optionalStrings = ['deviceId','accountId','orgId','lastActivityUtc','userAgentHeartbeatUtc','userAgentStartupSource','userAgentStartupState','userAgentLastLaunchReason','ownershipWarning','captureFailureReason','lastError','focusEpisodeReasonCode','focusEpisodeReasonText','attentionSegmentReasonCode','attentionSegmentReasonText','breakPendingKind','breakPendingAction','breakPendingReasonCode','userAgentCaptureFailureCode','watchdogLaunchFailureCode','userAgentSelfTestState','userAgentSelfTestErrorCode','userAgentLogTail','windowsUpdateStatus','userAgentSessionConnectState','focusAppIdentity','focusAppLabel'];
   if (!optionalStrings.every(k => optionalString(p[k]))) return null;
