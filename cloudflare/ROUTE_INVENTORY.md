@@ -41,6 +41,27 @@ All `/v1/*` routes are protected by `requireAuthenticatedOperator` and `enforceR
 | `/v1/system` | system health |
 | `/v1/categories` | app categories |
 
+## Current Worker implementation status
+
+Implemented and covered by the Cloudflare migration test workflow:
+
+- /health and public GET /r/:token.
+- /api/reports/* sender lookup, summary, preview, send, and delete.
+- /api/device/* device registration/link/unlink and credential flows.
+- /api/auth/* login, registration, refresh rotation, logout, current-session lookup, reauthentication, profile/password updates, reset-code consumption, signup/reset code administration, access-help, and auth-user listing.
+- /v1/me, profile, organizations, devices, device revoke/unlink, plus admin account/device/organization identity reads and device actions.
+- D1 account workspace/membership and account-legal-consent provisioning, plus idempotent registration and membership growth events.
+
+Still unported or incomplete:
+
+- Full /v1 global operator authentication and policy enforcement parity, including the existing RBAC policy engine.
+- Remaining /v1 controllers: config, rollout, SLO, nodes, machines, actions, growth read APIs, digest, cohorts, experiments, adapter, audit, policy, security, RBAC, system health, and categories.
+- Identity edge cases and complete admin user-management.
+- Growth active-day tracking and account activation processing.
+- Scheduled jobs, durable job state, and complete data import/cutover rehearsal.
+
+The listed implemented endpoints are staging code only. Passing tests do not establish production readiness; the release gate below still applies.
+
 ## Runtime work that cannot be copied unchanged
 
 - Express middleware and `Router` controllers use Node request/response APIs. Port to Fetch API handlers (or a Worker-native router) while retaining exact paths, status codes, payloads, headers, and auth boundaries.
