@@ -1,7 +1,7 @@
 import type { AccountProfile, DeviceProfile } from '@porta/api-contracts';
 import { findAuthUserRecordByUserId, updateAuthUserRecord } from './authUsers.js';
-import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountIdentity, listMembershipsForAccount, getOrganization, listConsentRecordsForAccount } from './identityStores.js';
-import { getDeviceProfile, listDeviceProfilesForAccount, upsertDeviceProfile } from './devices.js';
+import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountIdentity, listMembershipsForAccount, listMembershipsForOrganization, getOrganization, listConsentRecordsForAccount } from './identityStores.js';
+import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOrganization, upsertDeviceProfile } from './devices.js';
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 
@@ -54,6 +54,94 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
     return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
   }
   const { user, account } = context;
+
+  if (url.pathname.startsWith('/v1/admin/')) {
+    if (user.role !== 'admin') return json({ error_code: 'RBAC_DENIED', message: 'Admin role required.' }, 403);
+
+    if (url.pathname === '/v1/admin/accounts/primary-email' && method === 'PATCH') {
+      let payload: Record<string, unknown> = {};
+      try {
+        const parsed: unknown = await request.json();
+        if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>;
+      } catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+      const userId = typeof payload.user_id === 'string' ? payload.user_id.trim() : '';
+      const newEmail = typeof payload.primary_email === 'string' ? payload.primary_email.trim().toLowerCase() : '';
+      if (!userId || !newEmail || !newEmail.includes('@')) {
+        return json({ error_code: 'VALIDATION_ERROR', message: 'user_id and a valid primary_email are required.' }, 400);
+      }
+      const targetUser = await findAuthUserRecordByUserId(db, userId);
+      if (!targetUser) return json({ error_code: 'ACCOUNT_NOT_FOUND', message: 'Account profile was not found.' }, 404);
+      const target = await getAccount(db, targetUser.account_id) ?? await getAccountByPrimaryEmail(db, userId);
+      if (!target) return json({ error_code: 'ACCOUNT_NOT_FOUND', message: 'Account profile was not found.' }, 404);
+      const conflict = await getAccountByPrimaryEmail(db, newEmail);
+      if (conflict && conflict.accountId !== target.accountId) {
+        await upsertAccount(db, {
+          ...conflict, primaryEmail: `displaced-${conflict.accountId}@porta.internal`,
+          updatedAt: new Date().toISOString()
+        });
+      }
+      const updated = { ...target, primaryEmail: newEmail, updatedAt: new Date().toISOString() };
+      await upsertAccount(db, updated);
+      return json({ ok: true, account: updated });
+    }
+
+    const adminAccountMatch = /^\/v1\/admin\/accounts\/([^/]+)$/.exec(url.pathname);
+    if (adminAccountMatch && method === 'GET') {
+      const accountId = decodeURIComponent(adminAccountMatch[1] ?? '');
+      const target = await getAccount(db, accountId);
+      if (!target) return json({ error_code: 'ACCOUNT_NOT_FOUND', message: 'Account profile was not found.' }, 404);
+      const memberships = await listMembershipsForAccount(db, accountId);
+      const membershipViews = await Promise.all(memberships.map(async membership => ({
+        membership, organization: await getOrganization(db, membership.orgId)
+      })));
+      return json({
+        account: target, memberships: membershipViews,
+        devices: await listDeviceProfilesForAccount(db, accountId),
+        consents: await listConsentRecordsForAccount(db, accountId)
+      });
+    }
+
+    const adminDevicesMatch = /^\/v1\/admin\/accounts\/([^/]+)\/devices$/.exec(url.pathname);
+    if (adminDevicesMatch && method === 'GET') {
+      const accountId = decodeURIComponent(adminDevicesMatch[1] ?? '');
+      if (!await getAccount(db, accountId)) return json({ error_code: 'ACCOUNT_NOT_FOUND', message: 'Account profile was not found.' }, 404);
+      return json(await listDeviceProfilesForAccount(db, accountId));
+    }
+
+    const adminDeviceAction = /^\/v1\/admin\/accounts\/([^/]+)\/devices\/([^/]+)\/(revoke|unlink)$/.exec(url.pathname);
+    if (adminDeviceAction && method === 'POST') {
+      const accountId = decodeURIComponent(adminDeviceAction[1] ?? '');
+      const deviceId = decodeURIComponent(adminDeviceAction[2] ?? '');
+      const device = await getDeviceProfile(db, deviceId);
+      if (!device || device.currentAccountId !== accountId) {
+        return json({ error_code: 'DEVICE_NOT_FOUND', message: 'Device not found for this account.' }, 404);
+      }
+      const now = new Date().toISOString();
+      const updated: DeviceProfile = adminDeviceAction[3] === 'revoke'
+        ? { ...device, status: 'revoked', revokedAt: device.revokedAt ?? now, updatedAt: now }
+        : { ...device, status: 'unlinked', orgId: null, currentAccountId: null, lastSeenAt: now, updatedAt: now };
+      await upsertDeviceProfile(db, updated);
+      return json({ ok: true, device: updated });
+    }
+
+    const adminOrganizationMatch = /^\/v1\/admin\/organizations\/([^/]+)$/.exec(url.pathname);
+    if (adminOrganizationMatch && method === 'GET') {
+      const orgId = decodeURIComponent(adminOrganizationMatch[1] ?? '');
+      const organization = await getOrganization(db, orgId);
+      if (!organization) return json({ error_code: 'ORGANIZATION_NOT_FOUND', message: 'Organization profile was not found.' }, 404);
+      const memberships = await listMembershipsForOrganization(db, orgId);
+      const membershipViews = await Promise.all(memberships.map(async membership => ({
+        membership, account: await getAccount(db, membership.accountId)
+      })));
+      return json({
+        organization, memberships: membershipViews,
+        devices: await listDeviceProfilesForOrganization(db, orgId),
+        consents: (await Promise.all(memberships.map(m => listConsentRecordsForAccount(db, m.accountId)))).flat()
+          .filter(consent => consent.orgId === orgId)
+      });
+    }
+    return json({ error: 'Route not yet migrated' }, 501);
+  }
 
   if (url.pathname === '/v1/me' && method === 'GET') {
     const memberships = await listMembershipsForAccount(db, account.accountId);
