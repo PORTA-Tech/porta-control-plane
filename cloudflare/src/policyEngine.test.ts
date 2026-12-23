@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
+import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { D1Database, D1PreparedStatement } from './sentReports.js';
 import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './policyEngine.js';
 
@@ -88,7 +88,7 @@ describe('Cloudflare D1 policy engine', () => {
     const { signature: _signature, signature_input_hash, ...signedPayload } = command;
     const expectedHash = createHash('sha256').update(canonicalize(signedPayload)).digest('hex');
     expect(signature_input_hash).toBe(expectedHash);
-    expect(verify(null, Buffer.from(expectedHash, 'utf8'), createPublicKey(signingKeyForVerification), Buffer.from(command.signature.signature, 'base64'))).toBe(true);
+    expect(verify(null, Buffer.from(expectedHash, 'utf8'), signingKeyForVerification, Buffer.from(command.signature.signature, 'base64'))).toBe(true);
     expect(commands).toHaveLength(1);
     expect(JSON.parse(String(traces[0]?.signature_json)).signature).not.toBe('');
     expect(audit).toHaveLength(2);
