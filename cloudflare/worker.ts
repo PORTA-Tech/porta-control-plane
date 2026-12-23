@@ -286,25 +286,37 @@ export default {
       if (!agentId) return response(JSON.stringify({ error: 'agentId is required' }), 400, {
         'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
       });
-      const record = await recordHeartbeatOnD1(env.DB,payload);
-      if (!record) return response(JSON.stringify({ error: 'agentId is required' }), 400, {
-        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
-      });
-      return response(JSON.stringify({
-        accepted: true, agentId, heartbeatCount: record.heartbeatCount,
-        config_seq: record.configSeq, config_version: record.configVersion,
-        signature_validity: record.signatureValidity, applied_at_utc: null
-      }), 202, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      try {
+        const record = await recordHeartbeatOnD1(env.DB,payload);
+        if (!record) return response(JSON.stringify({ error: 'agentId is required' }), 400, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+        return response(JSON.stringify({
+          accepted: true, agentId, heartbeatCount: record.heartbeatCount,
+          config_seq: record.configSeq, config_version: record.configVersion,
+          signature_validity: record.signatureValidity, applied_at_utc: null
+        }), 202, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      } catch {
+        return response(JSON.stringify({error:'Service temporarily unavailable'}),503,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      }
     }
 
     if (method === 'POST' && url.pathname === '/api/agent/telemetry') {
       let payload: unknown;
       try { payload = await request.json(); } catch { payload = null; }
       const batch = Array.isArray(payload) ? payload : [];
-      await recordTelemetryBatchOnD1(env.DB,batch);
-      return response(JSON.stringify({ accepted: true, count: batch.length }), 202, {
-        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
-      });
+      try {
+        await recordTelemetryBatchOnD1(env.DB,batch);
+        return response(JSON.stringify({ accepted: true, count: batch.length }), 202, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({error:'Service temporarily unavailable'}),503,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      }
     }
 
     if (method === 'POST' && url.pathname === '/api/agent/machine-summary') {
