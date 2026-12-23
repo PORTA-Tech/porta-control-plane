@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
   readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
   listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(), incrementAuditMetricOnD1: vi.fn(),
+  readConfigLedgerOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -67,6 +68,7 @@ vi.mock('./operatorAuditStore.js', () => ({
   listDecisionTracesOnD1: mocks.listDecisionTracesOnD1,
   verifyDecisionTraceOnD1: mocks.verifyDecisionTraceOnD1,
   readAuditMetricsOnD1: mocks.readAuditMetricsOnD1,
+  readConfigLedgerOnD1: mocks.readConfigLedgerOnD1,
   incrementAuditMetricOnD1: mocks.incrementAuditMetricOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
@@ -118,6 +120,7 @@ describe('D1 identity self-service routes', () => {
     mocks.listDecisionTracesOnD1.mockResolvedValue([]);
     mocks.verifyDecisionTraceOnD1.mockResolvedValue({ trace_id: 'trace-1', result: 'match' });
     mocks.readAuditMetricsOnD1.mockResolvedValue([]);
+    mocks.readConfigLedgerOnD1.mockResolvedValue([{ configSeq: 1, hash: 'hash-1' }]);
     mocks.incrementAuditMetricOnD1.mockResolvedValue(undefined);
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
@@ -139,6 +142,14 @@ describe('D1 identity self-service routes', () => {
     mocks.getDeviceProfile.mockResolvedValue(null);
     mocks.upsertDeviceProfile.mockResolvedValue(undefined);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('returns the configuration ledger from audit events', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    const response = await handleIdentity(request('/v1/audit/events'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject([{ configSeq: 1, hash: 'hash-1' }]);
+    expect(mocks.readConfigLedgerOnD1).toHaveBeenCalledWith(db);
   });
 
   it('serves audit metrics to operator roles', async () => {
