@@ -18,7 +18,10 @@ expected = {
     "machine_action_events", "auth_users", "auth_sessions", "auth_access_codes", "growth_events",
     "account_active_day", "digest_log", "daily_stats", "weekly_digest_log",
     "user_history", "message_rotation", "machine_uptime_samples",
-    "app_category_labels", "sent_reports"
+    "app_category_labels", "sent_reports", "rbac_assignments", "operator_audit_events",
+    "audit_outbox", "audit_dispatch_log", "security_sensitive_policy", "audit_alert_history",
+    "audit_decision_traces", "audit_metrics", "config_ledger", "config_runtime_state",
+    "rollout_runtime_state", "rollout_transitions", "rollout_validation_reports", "adapter_runtime_state"
 }
 missing = expected - tables
 if missing:
