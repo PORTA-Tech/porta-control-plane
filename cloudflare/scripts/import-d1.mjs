@@ -58,7 +58,7 @@ for (const [table, info] of Object.entries(manifest.tables)) {
     if (!batch.length) return;
     batchNo += 1;
     const file = path.join(outDir, `${table}-${String(batchNo).padStart(4, '0')}.sql`);
-    await writeFile(file, batch.join('\n') + '\n', { flag: 'wx' });
+    await writeFile(file, batch.join('\n') + '\n');
     if (apply) {
       const result = spawnSync('npx', ['wrangler', 'd1', 'execute', database, '--remote', '--file', file], {
         stdio: 'inherit', shell: process.platform === 'win32'
