@@ -457,3 +457,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_sent_reports_page_token
 CREATE INDEX IF NOT EXISTS idx_sent_reports_account
       ON sent_reports (account_id, requested_at_utc DESC);
 
+
+CREATE TABLE IF NOT EXISTS app_category_worker_state (
+  state_key TEXT PRIMARY KEY,
+  day_key TEXT NOT NULL,
+  calls_today INTEGER NOT NULL DEFAULT 0 CHECK (calls_today >= 0)
+);
