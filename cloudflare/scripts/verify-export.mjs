@@ -6,7 +6,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
 
-const snapshot = path.resolve(process.argv[process.argv.indexOf('--snapshot') + 1] || './migration-export');
+const snapshotArg = process.argv.indexOf('--snapshot');
+const snapshot = path.resolve(snapshotArg >= 0 ? process.argv[snapshotArg + 1] : './migration-export');
 const manifest = JSON.parse(await readFile(path.join(snapshot, 'manifest.json'), 'utf8'));
 if (manifest.format !== 'reporta-postgres-export-v1') throw new Error('Unsupported export manifest.');
 const digest = () => createHash('sha256');
