@@ -144,6 +144,36 @@ describe('D1 identity self-service routes', () => {
     mocks.updateAuthUserRecord.mockResolvedValue(user);
   });
 
+  it('returns current config metadata from the latest D1 ledger record', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    mocks.readConfigLedgerOnD1.mockResolvedValue([{
+      configSeq: 7, configVersion: '7.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z',
+      issuerId: 'operator-1', payload: {}, rolloutStatus: 'applied', hash: 'hash-7'
+    }]);
+    const response = await handleIdentity(request('/v1/config/current'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toEqual({
+      configSeq: 7, configVersion: '7.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z'
+    });
+  });
+
+  it('previews flattened config changes against a selected ledger sequence', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.readConfigLedgerOnD1.mockResolvedValue([
+      { configSeq: 1, configVersion: '1', appliedAtUtc: '2026-12-22T08:00:00.000Z', issuerId: 'a',
+        payload: { policy: { enabled: true, old: 1 } }, rolloutStatus: 'applied', hash: 'hash-1' },
+      { configSeq: 2, configVersion: '2', appliedAtUtc: '2026-12-23T08:00:00.000Z', issuerId: 'b',
+        payload: { policy: { enabled: false, added: 2 } }, rolloutStatus: 'applied', hash: 'hash-2' }
+    ]);
+    const response = await handleIdentity(request('/v1/config/diff-preview?targetConfigSeq=1'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      current_config_seq: 2, target_config_seq: 1,
+      added_keys: ['policy.old'], modified_keys: ['policy.enabled'], removed_keys: ['policy.added'],
+      hash_fingerprint: 'hash-1'
+    });
+  });
+
   it('serves the D1 configuration ledger to operators', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
     const response = await handleIdentity(request('/v1/config/ledger'), db);
