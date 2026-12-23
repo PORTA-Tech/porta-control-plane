@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeviceProfile, DeviceRegistrationRequest } from '@porta/api-contracts';
-import { parseDeviceRegistrationRequest, registerDeviceOnD1 } from './deviceIdentity.js';
+import { authenticateAccountSession, parseDeviceRegistrationRequest, registerDeviceOnD1 } from './deviceIdentity.js';
 
 const store = vi.hoisted(() => ({
   profile: null as DeviceProfile | null,
@@ -9,7 +9,8 @@ const store = vi.hoisted(() => ({
   issue: vi.fn(async () => ({ secret: 'one-time-secret', record: { secretHash: 'hash', createdAtUtc: '2026-01-01T00:00:00.000Z' } })),
   audit: vi.fn(async () => {}),
   getCredential: vi.fn(async () => store.credential),
-  getProfile: vi.fn(async () => store.profile)
+  getProfile: vi.fn(async () => store.profile),
+  session: null as null | { account_id: string; user_id: string; session_type: 'access' | 'refresh'; revoked_at_utc: string | null; expires_at_utc: string }
 }));
 
 vi.mock('./devices.js', () => ({
@@ -20,6 +21,9 @@ vi.mock('./deviceCredentials.js', () => ({
   getDeviceCredential: store.getCredential,
   issueDeviceSecret: store.issue,
   recordDeviceCredentialIssuance: store.audit
+}));
+vi.mock('./authSessions.js', () => ({
+  findAuthSessionRecordByToken: vi.fn(async () => store.session)
 }));
 
 const db = {} as never;
@@ -44,6 +48,7 @@ describe('D1 device registration', () => {
       createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-01-01T00:00:00.000Z'
     } as DeviceProfile;
     store.credential = null;
+    store.session = null;
     vi.clearAllMocks();
   });
 
@@ -86,5 +91,36 @@ describe('D1 device registration', () => {
     });
     expect(result.deviceSecret).toBeNull();
     expect(store.issue).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('account session authentication', () => {
+  beforeEach(() => {
+    store.session = {
+      account_id: 'account-1',
+      user_id: 'person@example.com',
+      session_type: 'access',
+      revoked_at_utc: null,
+      expires_at_utc: new Date(Date.now() + 60_000).toISOString()
+    };
+  });
+
+  it('accepts a live access token and returns its account identity', async () => {
+    await expect(authenticateAccountSession(db, 'access-token')).resolves.toEqual({
+      accountId: 'account-1', userId: 'person@example.com'
+    });
+  });
+
+  it('rejects refresh tokens as bearer sessions', async () => {
+    store.session = { ...store.session!, session_type: 'refresh' };
+    await expect(authenticateAccountSession(db, 'refresh-token')).resolves.toBeNull();
+  });
+
+  it('rejects revoked and expired access sessions', async () => {
+    store.session = { ...store.session!, revoked_at_utc: new Date().toISOString() };
+    await expect(authenticateAccountSession(db, 'revoked-token')).resolves.toBeNull();
+    store.session = { ...store.session!, revoked_at_utc: null, expires_at_utc: '2020-01-01T00:00:00.000Z' };
+    await expect(authenticateAccountSession(db, 'expired-token')).resolves.toBeNull();
   });
 });
