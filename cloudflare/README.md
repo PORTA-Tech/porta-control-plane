@@ -183,3 +183,8 @@ The agent-facing lookup/queue path is ported and tested. The operator category l
 The trusted machine-summary path now records idempotent `machine_installed` growth events, samples machine uptime no more frequently than every five minutes per Worker isolate, and records account active days only when the linked device is active and the report meets the source agent-version/activity-trust rule. It also evaluates the existing activation prerequisites: eligible account, active membership, linked active device, accepted device-capture consent, and an active day. These events are persisted in D1 with stable event keys.
 
 Uptime sampling is best-effort and isolate-throttled, matching the source service's in-process throttle model. The remaining operator machine read surfaces and full populated-data parity checks are still required.
+
+
+### Fleet machine read models (not exposed yet)
+
+The D1 read layer now joins stored machine summaries to account, organization, membership, and device identity; derives online/recent/offline presence, input-data quality, self-test state, and outdated-agent status; and provides uptime and account daily-stat queries. These functions are intentionally not routed under `/v1/machines` yet. The existing Express machine controller is protected by global operator authentication and RBAC, and exposing the Worker read routes before that shared authorization layer is ported would create an access-control gap.
