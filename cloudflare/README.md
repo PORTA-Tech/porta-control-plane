@@ -199,7 +199,7 @@ The D1 read layer now joins stored machine summaries to account, organization, m
 
 The staging Worker now has a two-minute Cron Trigger that drains up to 50 pending coarse app tokens per pass and classifies them through Anthropic Haiku. Results are validated against the closed eight-category set and written as `source='llm'`; D1 upserts never overwrite an operator override. A D1 state row enforces the source worker's 200-call-per-UTC-day ceiling across isolates and restarts. Failed model calls leave tokens pending for a later pass.
 
-The Cron is staging configuration only. The daily digest Cron and its email/deduplication pipeline are not yet ported.
+The Cron is staging configuration only. The daily digest fallback Cron and email/deduplication pipeline are documented in the daily digest section below.
 
 
 ### Agent narrative endpoint
@@ -211,14 +211,14 @@ Unlike the source's isolate-local cache and daily counter, the Worker uses D1 fo
 
 ### Daily and weekly digest log persistence
 
-The D1 layer now ports the separate daily and weekly digest logs, including upsert semantics, account-level sent checks, and bounded recent-log reads. Daily and weekly deduplication remain separate so a weekly message can never suppress a daily one. The actual send routes, email builders, server-side digest Cron, and message-rotation behavior are still outstanding.
+The D1 layer now ports the separate daily and weekly digest logs, including upsert semantics, account-level sent checks, and bounded recent-log reads. Daily and weekly deduplication remain separate so a weekly message can never suppress a daily one. The actual daily and weekly send routes, email builders, and daily fallback Cron are now ported. The legacy message-template selector remains outside the live daily task-grounded narrative path.
 
 
 ### Weekly digest delivery
 
 The Worker now ports the production weekly email builder and authenticated `POST /api/agent/weekly-digest` route. It validates the account and week dates, checks device/account access, uses a separate weekly log, reserves one send per account/week with a D1 claim (including stale-claim recovery), sends through Resend, and records the outcome. The weekly email builder is covered by the original production regression tests copied into the Cloudflare test suite.
 
-Daily digest delivery, the server-side daily fallback cron, and message rotation integration into the daily email builder remain outstanding.
+The daily digest route and server-side fallback Cron are now ported separately. Message-template rotation remains stored in D1 but is not used by the live task-grounded daily email path.
 
 
 ### Daily digest delivery
@@ -237,6 +237,9 @@ The Cloudflare branch now contains additional D1-backed operator infrastructure:
 - Role definitions, scoped permissions-matrix visibility, security-event reads, device-credential issuance history, and D1 sensitive-policy reads/updates.
 - D1 operator audit events, durable audit outbox enqueue/dispatch state, append-only alert history and resolution, decision-trace reads, Ed25519 replay verification, and audit metric aggregation.
 - D1 configuration ledger with SHA-256 hash-chain verification, runtime config state, current/diff/integrity reads, and signed config submission using Ed25519 or ECDSA P-256 verification.
+- D1 adapter controls, observability, guarded promotion-stage advancement, and cohort-filtered replay-log reads.
+- D1 fleet operator reads for node snapshots, joined machine summary/detail/action views, uptime, daily stats, and recent actions; plus growth summary, series, cohort retention, and user-journey analytics.
+- Bearer-session and `x-operator-id` / `x-operator-role` / `x-operator-key` authentication with a centralized fail-closed route-policy table and recent re-authentication enforcement.
 
 The corresponding D1 tables are in migration `0003_operator_audit_outbox.sql`. The D1 configuration ledger deliberately uses a separate append ID from `config_seq`, because rejected or non-monotonic submissions must still be recorded even when the same config sequence appears more than once.
 
@@ -247,4 +250,4 @@ Before staging config-signature tests, configure these Worker bindings from the 
 - `CONTROL_PLANE_TRUSTED_ISSUERS`: comma-separated issuer allowlist; defaults to `control-plane` when unset.
 - `CONTROL_PLANE_CLOCK_SKEW_MS`: permitted clock skew; defaults to `30000`.
 
-The private signing key must never be placed in source control or chat. These endpoints are still a partial port: decision-trace writes and the complete hash-chain import/reconciliation workflow are not yet implemented; the global `x-operator-key` auth mode and complete route-policy table remain outstanding. A successful CI run does not prove the signature algorithms against the production keys or establish runtime CPU/performance behaviour.
+The private signing key must never be placed in source control or chat. These endpoints are still a partial port: decision-trace writes, the full SLO/cohort/experiment/policy/system-health controller set, and the complete hash-chain import/reconciliation workflow are not yet implemented. Configure `PORTA_OPERATOR_KEY` as a Cloudflare secret to enable the operator header-key mode in staging. A successful CI run does not prove the signature algorithms against the production keys or establish runtime CPU/performance behaviour.
