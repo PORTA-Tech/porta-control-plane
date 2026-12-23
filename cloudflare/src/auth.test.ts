@@ -143,6 +143,7 @@ describe('D1 login route', () => {
     expect(typeof body.access_token).toBe('string');
     expect(body.access_token).toHaveLength(43);
     expect(body.refresh_token).toBeUndefined();
+    expect(mocks.ensureAuthAccountIdentity).toHaveBeenCalledWith(db, user, expect.objectContaining({ accountId: 'account-123' }));
     expect(mocks.createAuthSessionRecord).toHaveBeenCalledTimes(1);
     expect(mocks.createAuthSessionRecord.mock.calls[0]?.[1]).toMatchObject({
       session_type: 'access',
@@ -277,6 +278,7 @@ describe('D1 login route', () => {
     await expect(response?.json()).resolves.toMatchObject({
       ok: true, user: { user_id: 'new@example.com', display_name: 'New User' }
     });
+    expect(mocks.ensureAuthAccountIdentity).toHaveBeenCalledWith(db, expect.objectContaining({ user_id: 'new@example.com' }), expect.objectContaining({ accountId: expect.any(String) }));
     expect(mocks.createAuthUserRecord).toHaveBeenCalledWith(db, expect.objectContaining({
       user_id: 'new@example.com', password_hash: 'new-scrypt-hash',
       password_algo: 'scrypt-v1', role: 'developer', source: 'custom'
