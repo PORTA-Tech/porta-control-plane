@@ -6,6 +6,7 @@ import { handleIdentity } from './src/identity.js';
 import { requireDeviceAuth, attachDeviceIdentity } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
 import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } from './src/machineSummaries.js';
+import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
 
 interface Env {
   DB: D1Database;
@@ -159,6 +160,36 @@ export default {
       });
     }
 
+
+
+    if (method === 'POST' && url.pathname === '/api/agent/heartbeat') {
+      let payload: unknown;
+      try { payload = await request.json(); } catch { payload = null; }
+      const p = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+      const agentId = typeof p.agentId === 'string' ? p.agentId.trim() : '';
+      if (!agentId) return response(JSON.stringify({ error: 'agentId is required' }), 400, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      const record = recordHeartbeat(payload);
+      if (!record) return response(JSON.stringify({ error: 'agentId is required' }), 400, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      return response(JSON.stringify({
+        accepted: true, agentId, heartbeatCount: record.heartbeatCount,
+        config_seq: record.configSeq, config_version: record.configVersion,
+        signature_validity: record.signatureValidity, applied_at_utc: null
+      }), 202, {'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+    }
+
+    if (method === 'POST' && url.pathname === '/api/agent/telemetry') {
+      let payload: unknown;
+      try { payload = await request.json(); } catch { payload = null; }
+      const batch = Array.isArray(payload) ? payload : [];
+      recordTelemetryBatch(batch);
+      return response(JSON.stringify({ accepted: true, count: batch.length }), 202, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+    }
 
     if (method === 'POST' && url.pathname === '/api/agent/machine-summary') {
       try {
