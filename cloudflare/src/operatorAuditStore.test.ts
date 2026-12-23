@@ -5,7 +5,7 @@ import type { D1Database } from './sentReports.js';
 
 function database() {
   const batch = vi.fn(async (statements: unknown[]) => statements.map(() => ({ meta: { changes: 1 } })));
-  const all = vi.fn(async () => ({ results: [] }));
+  const all = vi.fn(async () => ({ results: [] as Array<Record<string, unknown>> }));
   const first = vi.fn(async () => ({ queued: 4, delivered: 3, pending: 1 }));
   const run = vi.fn(async () => ({ meta: { changes: 1 } }));
   const statement = { bind: vi.fn(), all, first, run };
