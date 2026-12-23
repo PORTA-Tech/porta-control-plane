@@ -6,7 +6,7 @@
  * Add --apply to execute them against the named REMOTE D1 database.
  * Run only against a fresh staging database after applying all migrations.
  */
-import { createHash } from 'node:crypto';
+import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -43,6 +43,59 @@ function statement(table, columns, row) {
   });
   return `INSERT INTO "${table}" (${columns.map(c => `"${c}"`).join(', ')}) VALUES (${values.join(', ')});`;
 }
+function canonicalize(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalize).join(',')}]`;
+  return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonicalize(item)}`).join(',')}}`;
+}
+function verifySignedPayload(payload, signature, publicKey, label) {
+  if (signature?.algorithm !== 'Ed25519' || typeof signature.signature !== 'string') {
+    throw new Error(`Invalid Ed25519 signature envelope: ${label}`);
+  }
+  const hash = createHash('sha256').update(canonicalize(payload)).digest('hex');
+  if (!verifySignature(null, Buffer.from(hash, 'utf8'), publicKey, Buffer.from(signature.signature, 'base64'))) {
+    throw new Error(`Signature verification failed: ${label}`);
+  }
+  return hash;
+}
+async function verifyLegacySignatures() {
+  const tracePath = '.data/audit-decision-traces.ndjson';
+  const commandPath = '.data/signed-intervention-commands.ndjson';
+  const hasTraces = manifest.files[tracePath]?.present;
+  const hasCommands = manifest.files[commandPath]?.present;
+  if (!hasTraces && !hasCommands) return { traces: 0, commands: 0 };
+  const publicKeyPath = path.join(snapshot, 'filesystem', 'signer-public.pem');
+  let pem;
+  try { pem = await readFile(publicKeyPath, 'utf8'); }
+  catch { throw new Error('Legacy signed audit data exists but signer-public.pem is missing; refusing import.'); }
+  const publicKey = createPublicKey(pem);
+  let traces = 0;
+  let commands = 0;
+  if (hasTraces) {
+    for (const trace of await readNdjson(tracePath)) {
+      const unsigned = { ...trace };
+      delete unsigned.signature;
+      verifySignedPayload(unsigned, trace.signature, publicKey, `decision trace ${trace.trace_id}`);
+      traces += 1;
+    }
+  }
+  if (hasCommands) {
+    for (const command of await readNdjson(commandPath)) {
+      const base = {
+        command_id: command.command_id, policy_id: command.policy_id,
+        target_service: command.target_service, action: command.action,
+        parameters: command.parameters, issued_at: command.issued_at,
+        expires_at: command.expires_at, state_version: command.state_version
+      };
+      const computedHash = verifySignedPayload(base, command.signature, publicKey, `intervention command ${command.command_id}`);
+      if (computedHash !== command.signature_input_hash) {
+        throw new Error(`Signature input hash mismatch: intervention command ${command.command_id}`);
+      }
+      commands += 1;
+    }
+  }
+  return { traces, commands };
+}
 async function readNdjson(relative) {
   const file = path.join(snapshot, 'filesystem', path.basename(relative));
   const lines = createInterface({ input: createReadStream(file), crlfDelay: Infinity });
@@ -78,7 +131,8 @@ async function emitMappedStatements(group, statements) {
   await flush();
   return batchNo;
 }
-const summary = { format: 'reporta-d1-import-v1', database, dryRun: !apply, tables: {}, filesystem: {} };
+const verifiedSignatures = await verifyLegacySignatures();
+const summary = { format: 'reporta-d1-import-v1', database, dryRun: !apply, tables: {}, filesystem: { verifiedSignatures } };
 for (const [table, info] of Object.entries(manifest.tables)) {
   if (!info.present || info.rowCount === 0) {
     summary.tables[table] = { sourceRows: info.rowCount, batches: 0 };
