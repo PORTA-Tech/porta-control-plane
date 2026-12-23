@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -45,7 +45,7 @@ function parseBearer(request: Request): string | null {
   return match?.[1]?.trim() || null;
 }
 
-export async function handleIdentity(request: Request, db: D1Database): Promise<Response | null> {
+export async function handleIdentity(request: Request, db: D1Database, env: { CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string } = {}): Promise<Response | null> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   if (!url.pathname.startsWith('/v1/')) return null;
@@ -191,6 +191,25 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
       return json({ ok: true, removed });
     }
     return json({ error: 'Route not yet migrated' }, 501);
+  }
+  if (url.pathname === '/v1/audit/decision-traces' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    const rawLimit = Number(url.searchParams.get('limit') ?? 200);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(10000, Math.trunc(rawLimit))) : 200;
+    return json(await listDecisionTracesOnD1(db, limit));
+  }
+  if (url.pathname === '/v1/audit/replay/verify' && method === 'POST') {
+    if (!['auditor', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'auditor', user_role: effectiveRole }, 403);
+    }
+    let payload: Record<string, unknown> = {};
+    try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
+    catch { return json({ error: 'trace_id_required' }, 400); }
+    const traceId = typeof payload.trace_id === 'string' ? payload.trace_id.trim() : '';
+    if (!traceId) return json({ error: 'trace_id_required' }, 400);
+    return json(await verifyDecisionTraceOnD1(db, traceId, env.CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM ?? ''));
   }
   if (url.pathname === '/v1/audit/alerts' && method === 'GET') {
     if (!['auditor', 'admin', 'operator'].includes(effectiveRole)) {
