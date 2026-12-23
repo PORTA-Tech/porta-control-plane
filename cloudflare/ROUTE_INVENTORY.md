@@ -62,6 +62,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 - D1 operator audit event persistence with atomic audit/outbox enqueue; admin-only `/v1/audit/events`, `/v1/audit/rollout-events`, `/v1/audit/ledger-view`, `/v1/audit/outbox/status`, and idempotent `/v1/audit/outbox/dispatch` routes. Outbox dispatch and delivery state are persisted in D1.
 - D1 audit alert history, active-alert projection, and append-only resolution via `/v1/audit/alerts` and `/v1/audit/alerts/:alertId/resolve`.
 - D1 decision-trace reads and Ed25519 replay verification via `/v1/audit/decision-traces` and `/v1/audit/replay/verify`; verification requires the configured public signing-key binding and fails closed when it is absent.
+- D1 audit metric aggregation/read projection via `/v1/audit/metrics`.
 - D1 account workspace/membership and account-legal-consent provisioning, plus idempotent registration and membership growth events.
 
 Still unported or incomplete:
