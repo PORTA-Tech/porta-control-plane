@@ -2,6 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   createAuthSessionRecord: vi.fn(),
+  findAuthSessionRecordByToken: vi.fn(),
+  revokeAuthSessionFamilyRecords: vi.fn(),
+  revokeAuthSessionRecord: vi.fn(),
   findAuthUserRecordByUserId: vi.fn(),
   verifyAuthUserPasswordOnD1: vi.fn(),
   getAccount: vi.fn(),
@@ -9,7 +12,12 @@ const mocks = vi.hoisted(() => ({
   upsertAccount: vi.fn()
 }));
 
-vi.mock('./authSessions.js', () => ({ createAuthSessionRecord: mocks.createAuthSessionRecord }));
+vi.mock('./authSessions.js', () => ({
+  createAuthSessionRecord: mocks.createAuthSessionRecord,
+  findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken,
+  revokeAuthSessionFamilyRecords: mocks.revokeAuthSessionFamilyRecords,
+  revokeAuthSessionRecord: mocks.revokeAuthSessionRecord
+}));
 vi.mock('./authUsers.js', () => ({
   findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
   verifyAuthUserPasswordOnD1: mocks.verifyAuthUserPasswordOnD1
@@ -54,6 +62,9 @@ describe('D1 login route', () => {
     mocks.getAccount.mockResolvedValue(null);
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
     mocks.upsertAccount.mockResolvedValue(undefined);
+    mocks.findAuthSessionRecordByToken.mockResolvedValue(null);
+    mocks.revokeAuthSessionFamilyRecords.mockResolvedValue(1);
+    mocks.revokeAuthSessionRecord.mockResolvedValue(true);
     mocks.createAuthSessionRecord.mockImplementation(async (_db, input) => ({
       session_id: input.session_id,
       account_id: input.account_id,
