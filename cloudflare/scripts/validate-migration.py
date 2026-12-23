@@ -1,7 +1,10 @@
 from pathlib import Path
+import re
 import sqlite3
 
-migration = Path(__file__).resolve().parents[1] / "migrations" / "0001_initial_schema.sql"
+root = Path(__file__).resolve().parents[2]
+migration = root / "cloudflare" / "migrations" / "0001_initial_schema.sql"
+postgres_schema = root / "src" / "store" / "fleetPersistence.ts"
 sql = migration.read_text(encoding="utf-8")
 db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
@@ -18,4 +21,55 @@ expected = {
 missing = expected - tables
 if missing:
     raise SystemExit(f"Missing D1 tables: {sorted(missing)}")
-print(f"SQLite migration OK: {len(expected)} expected tables created.")
+
+
+def parse_ddl(source: str):
+    parsed = {}
+    table_pattern = re.compile(
+        r"CREATE TABLE IF NOT EXISTS\\s+([a-z_][a-z0-9_]*)\\s*\\(([\\s\\S]*?)\\n\\s*\\);",
+        re.IGNORECASE,
+    )
+    for match in table_pattern.finditer(source):
+        table_name, body = match.group(1).lower(), match.group(2)
+        columns = set()
+        for line in body.splitlines():
+            line = line.strip().rstrip(",")
+            column = re.match(r"([a-z_][a-z0-9_]*)\\s+", line, re.IGNORECASE)
+            if not column:
+                continue
+            name = column.group(1).lower()
+            if name.upper() not in {"PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT"}:
+                columns.add(name)
+        parsed[table_name] = columns
+    indexes = set(re.findall(
+        r"CREATE INDEX IF NOT EXISTS\\s+([a-z_][a-z0-9_]*)",
+        source,
+        re.IGNORECASE,
+    ))
+    return parsed, indexes
+
+
+postgres_sql = postgres_schema.read_text(encoding="utf-8")
+pg_tables, pg_indexes = parse_ddl(postgres_sql)
+d1_tables, d1_indexes = parse_ddl(sql)
+missing_tables = set(pg_tables) - set(d1_tables)
+missing_columns = {
+    table: sorted(columns - d1_tables.get(table, set()))
+    for table, columns in pg_tables.items()
+    if columns - d1_tables.get(table, set())
+}
+missing_indexes = pg_indexes - d1_indexes
+if missing_tables or missing_columns or missing_indexes:
+    raise SystemExit(
+        "Postgres-to-D1 structural schema parity failed: "
+        f"missing tables={sorted(missing_tables)}, "
+        f"missing columns={missing_columns}, "
+        f"missing indexes={sorted(missing_indexes)}"
+    )
+
+print(
+    f"SQLite migration OK: {len(expected)} expected D1 tables created; "
+    f"Postgres parity OK: {len(pg_tables)} tables, "
+    f"{sum(len(columns) for columns in pg_tables.values())} columns, "
+    f"{len(pg_indexes)} indexes represented."
+)
