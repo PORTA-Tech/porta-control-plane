@@ -58,6 +58,12 @@ try {
   const expected = JSON.parse(await readFile(path.join(snapshot, 'reconcile-d1-expected.json'), 'utf8'));
   assert.equal(expected.counts.sent_reports, 1);
   assert.equal(expected.sentReports['report-test'].pageToken, 'opaque-token');
+  const unsafeApply = spawnSync(process.execPath, ['cloudflare/scripts/import-d1.mjs', '--snapshot', snapshot, '--database', 'reporta-control-plane-staging', '--apply'], { encoding: 'utf8' });
+  assert.notEqual(unsafeApply.status, 0);
+  assert.match(unsafeApply.stderr, /--confirm-staging/);
+  const unsafeProduction = spawnSync(process.execPath, ['cloudflare/scripts/import-d1.mjs', '--snapshot', snapshot, '--database', 'reporta-control-plane', '--apply', '--confirm-staging'], { encoding: 'utf8' });
+  assert.notEqual(unsafeProduction.status, 0);
+  assert.match(unsafeProduction.stderr, /staging database/);
   const imported = spawnSync(process.execPath, ['cloudflare/scripts/import-d1.mjs', '--snapshot', snapshot, '--database', 'fixture-database'], { encoding: 'utf8' });
   assert.equal(imported.status, 0, imported.stderr || imported.stdout);
   const sqlDir = path.join(snapshot, 'd1-import');
