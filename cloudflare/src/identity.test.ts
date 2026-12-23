@@ -1,0 +1,124 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const mocks = vi.hoisted(() => ({
+  findAuthUserRecordByUserId: vi.fn(),
+  updateAuthUserRecord: vi.fn(),
+  getAccount: vi.fn(),
+  getAccountByPrimaryEmail: vi.fn(),
+  upsertAccount: vi.fn(),
+  ensureAuthAccountIdentity: vi.fn(),
+  listMembershipsForAccount: vi.fn(),
+  getOrganization: vi.fn(),
+  listConsentRecordsForAccount: vi.fn(),
+  getDeviceProfile: vi.fn(),
+  listDeviceProfilesForAccount: vi.fn(),
+  upsertDeviceProfile: vi.fn(),
+  authenticateAccountSession: vi.fn()
+}));
+
+vi.mock('./authUsers.js', () => ({
+  findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
+  updateAuthUserRecord: mocks.updateAuthUserRecord
+}));
+vi.mock('./identityStores.js', () => ({
+  getAccount: mocks.getAccount,
+  getAccountByPrimaryEmail: mocks.getAccountByPrimaryEmail,
+  upsertAccount: mocks.upsertAccount,
+  ensureAuthAccountIdentity: mocks.ensureAuthAccountIdentity,
+  listMembershipsForAccount: mocks.listMembershipsForAccount,
+  getOrganization: mocks.getOrganization,
+  listConsentRecordsForAccount: mocks.listConsentRecordsForAccount
+}));
+vi.mock('./devices.js', () => ({
+  getDeviceProfile: mocks.getDeviceProfile,
+  listDeviceProfilesForAccount: mocks.listDeviceProfilesForAccount,
+  upsertDeviceProfile: mocks.upsertDeviceProfile
+}));
+vi.mock('./deviceIdentity.js', () => ({
+  authenticateAccountSession: mocks.authenticateAccountSession
+}));
+
+import { handleIdentity } from './identity.js';
+import type { D1Database } from './sentReports.js';
+
+const db = {} as D1Database;
+const user = {
+  account_id: 'account-1', user_id: 'person@example.com', password_hash: 'hash',
+  password_algo: 'scrypt-v1', role: 'developer' as const, source: 'custom' as const,
+  display_name: 'Person', status: 'active' as const,
+  created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z'
+};
+const account = {
+  accountId: 'account-1', primaryEmail: 'person@example.com', displayName: 'Person',
+  emailVerified: false, status: 'active', authProvider: 'local',
+  lastLoginAt: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z'
+};
+
+function request(path: string, method = 'GET', body?: unknown): Request {
+  return new Request('https://reporta.example' + path, {
+    method, headers: { Authorization: 'Bearer access-token', 'Content-Type': 'application/json' },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
+  });
+}
+
+describe('D1 identity self-service routes', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.authenticateAccountSession.mockResolvedValue({ accountId: 'account-1', userId: user.user_id });
+    mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
+    mocks.getAccount.mockResolvedValue(account);
+    mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
+    mocks.upsertAccount.mockResolvedValue(undefined);
+    mocks.ensureAuthAccountIdentity.mockResolvedValue(undefined);
+    mocks.listMembershipsForAccount.mockResolvedValue([]);
+    mocks.getOrganization.mockResolvedValue(null);
+    mocks.listConsentRecordsForAccount.mockResolvedValue([]);
+    mocks.listDeviceProfilesForAccount.mockResolvedValue([]);
+    mocks.getDeviceProfile.mockResolvedValue(null);
+    mocks.upsertDeviceProfile.mockResolvedValue(undefined);
+    mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('requires an interactive bearer session', async () => {
+    const response = await handleIdentity(new Request('https://reporta.example/v1/me'), db);
+    expect(response?.status).toBe(401);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'SESSION_REQUIRED' });
+  });
+
+  it('returns account, memberships, devices and consents for /v1/me', async () => {
+    const response = await handleIdentity(request('/v1/me'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toEqual({
+      account, organizations: [], devices: [], consents: []
+    });
+    expect(mocks.ensureAuthAccountIdentity).toHaveBeenCalledWith(db, user, account);
+  });
+
+  it('updates the user and account profile', async () => {
+    mocks.updateAuthUserRecord.mockResolvedValue({ ...user, display_name: 'New Name' });
+    const response = await handleIdentity(request('/v1/me/profile', 'PATCH', {
+      display_name: 'New Name', primary_email: 'new@example.com'
+    }), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({
+      ok: true, account: { displayName: 'New Name', primaryEmail: 'new@example.com' }
+    });
+    expect(mocks.updateAuthUserRecord).toHaveBeenCalledWith(db, expect.objectContaining({
+      user_id: user.user_id, display_name: 'New Name'
+    }));
+  });
+
+  it('revokes a device belonging to the signed-in account', async () => {
+    const device = {
+      deviceId: 'device-1', orgId: 'org-1', machineName: 'PC', deviceDisplayName: 'PC',
+      platform: 'windows', agentVersion: '1.0.0', status: 'active',
+      firstSeenAt: '2026-01-01T00:00:00.000Z', lastSeenAt: '2026-01-01T00:00:00.000Z',
+      currentAccountId: 'account-1', revokedAt: null, createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z'
+    };
+    mocks.getDeviceProfile.mockResolvedValue(device);
+    const response = await handleIdentity(request('/v1/me/devices/device-1/revoke', 'POST'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({ ok: true, device: { status: 'revoked' } });
+  });
+});
