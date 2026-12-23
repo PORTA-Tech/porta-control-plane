@@ -1,4 +1,5 @@
 import type { AuthRole } from '../../src/store/authUserStore.js';
+import type { AuthProvider } from '@porta/api-contracts';
 import { createAuthSessionRecord } from './authSessions.js';
 import { findAuthUserRecordByUserId, verifyAuthUserPasswordOnD1 } from './authUsers.js';
 import { getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
@@ -42,7 +43,7 @@ async function materializeAccount(db: D1Database, user: {
   user_id: string;
   display_name: string;
   avatar_url?: string;
-  auth_provider?: string | null;
+  auth_provider?: AuthProvider | null;
 }): Promise<string> {
   const existingById = await getAccount(db, user.account_id);
   const existing = existingById ?? await getAccountByPrimaryEmail(db, user.user_id);
