@@ -26,7 +26,7 @@ if missing:
 def parse_ddl(source: str):
     parsed = {}
     table_pattern = re.compile(
-        r"CREATE TABLE IF NOT EXISTS\\s+([a-z_][a-z0-9_]*)\\s*\\(([\\s\\S]*?)\\n\\s*\\);",
+        r"CREATE TABLE IF NOT EXISTS\s+([a-z_][a-z0-9_]*)\s*\(([\s\S]*?)\n\s*\);",
         re.IGNORECASE,
     )
     for match in table_pattern.finditer(source):
@@ -34,7 +34,7 @@ def parse_ddl(source: str):
         columns = set()
         for line in body.splitlines():
             line = line.strip().rstrip(",")
-            column = re.match(r"([a-z_][a-z0-9_]*)\\s+", line, re.IGNORECASE)
+            column = re.match(r"([a-z_][a-z0-9_]*)\s+", line, re.IGNORECASE)
             if not column:
                 continue
             name = column.group(1).lower()
@@ -42,7 +42,7 @@ def parse_ddl(source: str):
                 columns.add(name)
         parsed[table_name] = columns
     indexes = set(re.findall(
-        r"CREATE INDEX IF NOT EXISTS\\s+([a-z_][a-z0-9_]*)",
+        r"CREATE INDEX IF NOT EXISTS\s+([a-z_][a-z0-9_]*)",
         source,
         re.IGNORECASE,
     ))
