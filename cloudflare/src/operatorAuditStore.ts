@@ -91,3 +91,11 @@ export async function markAuditOutboxFailedOnD1(db: D1Database, outboxId: string
     WHERE outbox_id = ? AND delivered_at_utc IS NULL`).bind(safeError, outboxId).run();
   return (result.meta?.changes ?? 0) === 1;
 }
+
+export async function getAuditOutboxStatusOnD1(db: D1Database): Promise<{ queued: number; delivered: number; pending: number }> {
+  const row = await db.prepare(`SELECT COUNT(*) AS queued,
+    SUM(CASE WHEN delivered_at_utc IS NOT NULL THEN 1 ELSE 0 END) AS delivered,
+    SUM(CASE WHEN delivered_at_utc IS NULL THEN 1 ELSE 0 END) AS pending
+    FROM audit_outbox`).first<{ queued: number; delivered: number; pending: number }>();
+  return { queued: Number(row?.queued ?? 0), delivered: Number(row?.delivered ?? 0), pending: Number(row?.pending ?? 0) };
+}
