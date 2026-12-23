@@ -77,10 +77,19 @@ export async function handleDailyDigest(request:Request,env:Env):Promise<Respons
   if(trackedSeconds>0){try{await writeStats(env.DB,accountId,body,payload);}catch{/* preserve skipped response; stats can be retried */}}
   return json({skipped:true,reason:'under_1h'},200);
  }
- if(await wasDigestSentForAccountOnD1(env.DB,accountId,dateLocal))return json({accepted:true,sent:false,reason:'already_sent'},200);
+ if(await wasDigestSentForAccountOnD1(env.DB,accountId,dateLocal)){
+  try{await writeStats(env.DB,accountId,body,payload);}catch{/* duplicate email suppression must not suppress stats refresh */}
+  return json({accepted:true,sent:false,reason:'already_sent'},200);
+ }
  const claimed=await claimDailyDigestSendOnD1(env.DB,accountId,dateLocal,machineId);
- if(!claimed){if(await wasDigestSentForAccountOnD1(env.DB,accountId,dateLocal))return json({accepted:true,sent:false,reason:'already_sent'},200);
-  return json({accepted:true,sent:false,reason:'send_in_progress'},202);}
+ if(!claimed){
+  if(await wasDigestSentForAccountOnD1(env.DB,accountId,dateLocal)){
+   try{await writeStats(env.DB,accountId,body,payload);}catch{/* preserve digest idempotency */}
+   return json({accepted:true,sent:false,reason:'already_sent'},200);
+  }
+  try{await writeStats(env.DB,accountId,body,payload);}catch{/* preserve claim response */}
+  return json({accepted:true,sent:false,reason:'send_in_progress'},202);
+ }
  const history=await getUserHistoryOnD1(env.DB,accountId);
  const base=(env.PORTA_PUBLIC_BASE_URL??url.origin).replace(/\/$/,'');
  const {subject,html}=await buildDigestEmail(payload,base+'/launch',history,profile.firstName??null,env.DB,env.ANTHROPIC_API_KEY??'');
