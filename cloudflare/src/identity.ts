@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1, getRolloutRuntimeStateOnD1, listRolloutTransitionsOnD1, transitionRolloutStateOnD1, clearExpiredRolloutCooldownOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -100,6 +100,52 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/rollout/state' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    await clearExpiredRolloutCooldownOnD1(db);
+    const state = await getRolloutRuntimeStateOnD1(db);
+    const config = await getConfigRuntimeStateOnD1(db);
+    return json({
+      state: state.state, activeConfigSeq: config.currentConfigSeq,
+      cooldownUntilUtc: state.cooldownUntilUtc, updatedAtUtc: state.updatedAtUtc
+    });
+  }
+  if (url.pathname === '/v1/rollout/transitions' && method === 'GET') {
+    if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    const rawLimit = Number(url.searchParams.get('limit') ?? 200);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(1000, Math.trunc(rawLimit))) : 200;
+    return json(await listRolloutTransitionsOnD1(db, limit));
+  }
+  const rolloutAction = /^\/v1\/rollout\/(promote|halt|rollback)$/.exec(url.pathname);
+  if (rolloutAction && method === 'POST') {
+    const action = rolloutAction[1] as 'promote' | 'halt' | 'rollback';
+    if (action === 'rollback') {
+      if (effectiveRole !== 'admin') {
+        await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.rollback', 'role_denied');
+        return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
+      }
+      if (!requiresRecentReauth()) {
+        await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.rollback', 'reauth_required');
+        return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole }, 403);
+      }
+    } else if (!['operator', 'admin'].includes(effectiveRole)) {
+      await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.' + action, 'role_denied');
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    await clearExpiredRolloutCooldownOnD1(db);
+    const next = action === 'promote' ? 'PROMOTING' : action === 'halt' ? 'HALTED' : 'ROLLED_BACK';
+    const result = await transitionRolloutStateOnD1(db, next, user.user_id, 'operator_' + action);
+    if (!result.ok) return json({ error: result.error, from: result.from, to: result.to }, 409);
+    return json({ state: result.state.state, transition: {
+      changed: result.transition.changed, idempotent: result.transition.idempotent,
+      from: result.transition.from, to: result.transition.to,
+      atUtc: result.transition.atUtc, reason: result.transition.reason
+    } }, result.transition.idempotent ? 200 : 202);
+  }
   if (url.pathname === '/v1/config/submit' && method === 'POST') {
     if (effectiveRole !== 'operator') {
       await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'config.submit', 'role_denied');
