@@ -37,6 +37,17 @@ describe('machine summary normalization', () => {
     expect(normalizeMachineSummary(payload({ focusEpisodeQuality: Number.NaN }))).toBeNull();
   });
 
+  it('rejects malformed optional numeric and string DTO fields', () => {
+    expect(normalizeMachineSummary(payload({ lastAcceptedInputAgeSeconds: 'unknown' }))).toBeNull();
+    expect(normalizeMachineSummary(payload({ userAgentSelfTestState: 42 }))).toBeNull();
+  });
+
+  it('falls back from canonical focus fields to legacy continuity fields', () => {
+    expect(normalizeMachineSummary(payload({ focusEpisodeQuality: undefined, taskContinuityScore: 0.72,
+      focusEpisodeSeconds: undefined, taskContinuitySeconds: 90, focusEpisodeState: undefined,
+      continuityState: 'pause' }))).toMatchObject({focusEpisodeQuality:0.72,focusEpisodeSeconds:90,focusEpisodeState:'pause'});
+  });
+
   it('normalizes legacy break action names', () => {
     expect(normalizeMachineSummary(payload({ breakPendingAction: 'stretch_break_suggestion' })))
       .toMatchObject({ breakPendingKind: 'short_break', breakNeeded: true });
