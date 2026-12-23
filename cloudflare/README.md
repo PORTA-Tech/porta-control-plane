@@ -61,6 +61,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/device/issue-credential`
 - `POST /api/agent/daily-stats` for D1 daily-stat upserts and best-effort user-history recomputation
 - `GET /api/agent/user-context` for account/device-scoped profile and history context
+- `POST /api/agent/categories/resolve` for D1-backed coarse app-category lookup and pending queue
 - `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
 - `POST /api/agent/machine-summary` for validated machine inventory and D1 summary upsert (partial port: account activation/growth and uptime sampling remain outstanding)
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
@@ -168,3 +169,10 @@ The D1 recomputation has unit coverage. The history read APIs and comparison/par
 The Worker now exposes `GET /api/agent/user-context?accountId=...`. It uses the same device-account access policy as the source route: in log mode a missing/mismatched device credential does not break existing clients, while enforce mode requires the authenticated device to be linked to the requested account. The response reads the account's first name and the D1 user-history fields used by the agent check-in UI.
 
 The response route is ported; full parity still depends on accurate imported account payloads and user-history backfill.
+
+
+### Agent app-category resolution (partial)
+
+The Worker now exposes `POST /api/agent/categories/resolve`. It validates the agent ID, caps the request to 100 tokens, accepts only coarse lowercase alphanumeric/hyphen tokens (never raw URLs or window titles), returns known non-pending mappings, and idempotently queues previously unseen tokens in D1. The D1 store preserves operator overrides against later LLM/curated writes.
+
+The agent-facing lookup/queue path is ported and tested. The operator category list/override APIs and scheduled categorization worker are not yet ported; they remain unavailable rather than being exposed without the full operator RBAC boundary.
