@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readAdapterControlsOnD1, writeAdapterControlsOnD1, DEFAULT_ADAPTER_CONTROLS_ON_D1 } from './adapterStore.js';
+import { readAdapterControlsOnD1, writeAdapterControlsOnD1, DEFAULT_ADAPTER_CONTROLS_ON_D1, type AdapterControlsOnD1 } from './adapterStore.js';
 import type { D1Database, D1PreparedStatement } from './sentReports.js';
 vi.mock('./operatorAuditStore.js', () => ({ appendOperatorAuditEventOnD1: vi.fn(async () => ({ eventId: 'event-1' })) }));
 describe('D1 adapter controls store', () => {
@@ -17,7 +17,7 @@ describe('D1 adapter controls store', () => {
       first: vi.fn(async () => null), all: vi.fn(async () => ({ success: true, results: [] }))
     } as unknown as D1PreparedStatement;
     const db = { prepare: vi.fn(() => statement) } as unknown as D1Database;
-    const controls = { featureAdapterEnabled: true, allowedCohorts: ['canary-1'] as const,
+    const controls: AdapterControlsOnD1 = { featureAdapterEnabled: true, allowedCohorts: ['canary-1'],
       rateLimit: 50, circuitBreakerThreshold: 4, schemaVersion: '1.1.0', promotionStage: 'LIMITED' as const };
     await writeAdapterControlsOnD1(db, controls, 'operator-1');
     expect(db.prepare).toHaveBeenCalledWith(expect.stringContaining('INSERT INTO adapter_runtime_state'));
