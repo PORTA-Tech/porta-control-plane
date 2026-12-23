@@ -2,6 +2,8 @@ import type { DeviceProfile, DeviceRegistrationRequest } from '@porta/api-contra
 import { getDeviceCredential, issueDeviceSecret, recordDeviceCredentialIssuance } from './deviceCredentials.js';
 import { getDeviceProfile, upsertDeviceProfile } from './devices.js';
 import type { D1Database } from './sentReports.js';
+import { getAccount, getOrganization, listMembershipsForAccount, listConsentRecordsForAccount, upsertConsentRecord } from './identityStores.js';
+import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function nonEmpty(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0;
@@ -106,4 +108,50 @@ export async function registerDeviceOnD1(input: {
     value: { ok: true, linkState: profile.currentAccountId && profile.status === 'active' ? 'linked' : 'unlinked', device: profile },
     deviceSecret
   };
+}
+
+
+export async function linkDeviceOnD1(db: D1Database, input: {deviceId:string;accountId:string;orgId:string}): Promise<{status:number;body:Record<string,unknown>}> {
+  const device=await getDeviceProfile(db,input.deviceId);
+  if(!device) return {status:404,body:{error_code:'DEVICE_NOT_FOUND',message:'Device profile was not found.'}};
+  if(device.status==='revoked') return {status:409,body:{error_code:'DEVICE_REVOKED',message:'Revoked devices cannot be linked to an account.'}};
+  const account=await getAccount(db,input.accountId);
+  if(!account) return {status:404,body:{error_code:'ACCOUNT_NOT_FOUND',message:'Account profile was not found.'}};
+  const org=await getOrganization(db,input.orgId);
+  if(!org) return {status:404,body:{error_code:'ORGANIZATION_NOT_FOUND',message:'Organization profile was not found.'}};
+  const memberships=await listMembershipsForAccount(db,input.accountId);
+  if(!memberships.some(m=>m.orgId===input.orgId&&m.status==='active'))
+    return {status:409,body:{error_code:'MEMBERSHIP_NOT_ACTIVE',message:'Account is not actively linked to the organization.'}};
+  const now=new Date().toISOString();
+  const updated:DeviceProfile={...device,status:'active',orgId:input.orgId,currentAccountId:input.accountId,lastSeenAt:now,updatedAt:now};
+  await upsertDeviceProfile(db,updated);
+  return {status:200,body:{ok:true,linkState:'linked',device:updated}};
+}
+
+export async function unlinkDeviceOnD1(db:D1Database,input:{deviceId:string;accountId:string;orgId?:string|null}):Promise<{status:number;body:Record<string,unknown>}>{
+ const device=await getDeviceProfile(db,input.deviceId);
+ if(!device) return {status:404,body:{error_code:'DEVICE_NOT_FOUND',message:'Device profile was not found.'}};
+ if(device.currentAccountId!==input.accountId || (input.orgId && device.orgId!==input.orgId))
+  return {status:409,body:{error_code:'DEVICE_LINK_MISMATCH',message:'Device is not linked to the requested account or organization.'}};
+ const now=new Date().toISOString();
+ const updated:DeviceProfile={...device,status:'unlinked',orgId:null,currentAccountId:null,lastSeenAt:now,updatedAt:now};
+ await upsertDeviceProfile(db,updated);
+ return {status:200,body:{ok:true,linkState:'unlinked',device:updated}};
+}
+
+export async function issueCredentialForAccount(db:D1Database,deviceId:string,accountId:string,sourceIp:string|null,userAgent:string|null):Promise<{status:number;body:Record<string,unknown>}>{
+ const device=await getDeviceProfile(db,deviceId);
+ if(!device) return {status:404,body:{error_code:'DEVICE_NOT_FOUND',message:'Device profile was not found.'}};
+ if(device.currentAccountId!==accountId) return {status:403,body:{error_code:'ACCOUNT_MISMATCH',message:'A device credential may only be issued for a device linked to the signed-in account.'}};
+ if(device.status==='revoked') return {status:409,body:{error_code:'DEVICE_REVOKED',message:'This device was revoked and cannot be issued a credential.'}};
+ const existing=await getDeviceCredential(db,deviceId);
+ const issued=await issueDeviceSecret(db,deviceId);
+ await recordDeviceCredentialIssuance(db,{issuanceId:crypto.randomUUID(),deviceId,accountId,issuedAtUtc:issued.record.createdAtUtc,source:'account-session',sourceIp,userAgent,replacedExisting:existing!==null});
+ return {status:200,body:{ok:true,deviceId,deviceSecret:issued.secret,issuedAtUtc:issued.record.createdAtUtc}};
+}
+
+export async function authenticateAccountSession(db:D1Database,token:string):Promise<{accountId:string;userId:string}|null>{
+ const session=await findAuthSessionRecordByToken(db,token);
+ if(!session || session.revoked_at_utc || Date.parse(session.expires_at_utc)<=Date.now()) return null;
+ return {accountId:session.account_id,userId:session.user_id};
 }
