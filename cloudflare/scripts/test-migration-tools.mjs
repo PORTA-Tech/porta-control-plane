@@ -58,6 +58,12 @@ try {
   const expected = JSON.parse(await readFile(path.join(snapshot, 'reconcile-d1-expected.json'), 'utf8'));
   assert.equal(expected.counts.sent_reports, 1);
   assert.equal(expected.sentReports['report-test'].pageToken, 'opaque-token');
+  const unsafeSmoke = spawnSync(process.execPath, ['cloudflare/scripts/staging-smoke.mjs'], {
+    encoding: 'utf8',
+    env: { ...process.env, REPORTA_STAGING_BASE_URL: 'https://reporta-control-plane-production.workers.dev' }
+  });
+  assert.notEqual(unsafeSmoke.status, 0);
+  assert.match(unsafeSmoke.stderr, /clearly named staging/);
   const unsafeApply = spawnSync(process.execPath, ['cloudflare/scripts/import-d1.mjs', '--snapshot', snapshot, '--database', 'reporta-control-plane-staging', '--apply'], { encoding: 'utf8' });
   assert.notEqual(unsafeApply.status, 0);
   assert.match(unsafeApply.stderr, /--confirm-staging/);
