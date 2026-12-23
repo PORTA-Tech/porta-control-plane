@@ -64,6 +64,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 - D1 audit alert history, active-alert projection, and append-only resolution via `/v1/audit/alerts` and `/v1/audit/alerts/:alertId/resolve`.
 - D1 decision-trace reads and Ed25519 replay verification via `/v1/audit/decision-traces` and `/v1/audit/replay/verify`; verification requires the configured public signing-key binding and fails closed when it is absent.
 - D1 audit metric aggregation/read projection via `/v1/audit/metrics`.
+- Initial D1 policy engine route port: `POST /v1/policy/evaluate` and `GET /v1/policy/state/:environment/:service`, including configured policies, cooldowns/caps, Ed25519 command and decision-trace signatures, runtime state, command persistence, and audit metrics. Concurrency/atomicity, bearer-session middleware parity, and staging cryptographic runtime tests remain outstanding.
 - D1 account workspace/membership and account-legal-consent provisioning, plus idempotent registration and membership growth events.
 
 Still unported or incomplete:
