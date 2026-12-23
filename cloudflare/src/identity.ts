@@ -5,7 +5,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -122,6 +122,12 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
       return json({ ok: true, removed });
     }
     return json({ error: 'Route not yet migrated' }, 501);
+  }
+  if (url.pathname === '/v1/audit/outbox/status' && method === 'GET') {
+    if (effectiveRole !== 'admin') {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
+    }
+    return json(await getAuditOutboxStatusOnD1(db));
   }
   if (url.pathname.startsWith('/v1/audit/')) {
     if (effectiveRole !== 'admin') {
