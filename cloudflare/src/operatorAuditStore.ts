@@ -575,3 +575,87 @@ export async function applySignedConfigOnD1(
   if (batchResults.some(result => !result.success)) throw new Error('Configuration apply transaction failed');
   return { applied: true };
 }
+
+export type RolloutStateOnD1 = 'IDLE' | 'PROMOTING' | 'MONITORING' | 'HALTED' | 'ROLLED_BACK' | 'COOLDOWN';
+export interface RolloutRuntimeStateOnD1 { state: RolloutStateOnD1; cooldownUntilUtc: string | null; updatedAtUtc: string; }
+export interface RolloutTransitionOnD1 {
+  transitionId: string; from: RolloutStateOnD1; to: RolloutStateOnD1; actorId: string;
+  reason: string; atUtc: string; changed: boolean; idempotent: boolean;
+}
+const allowedRolloutTransitions: Record<RolloutStateOnD1, RolloutStateOnD1[]> = {
+  IDLE: ['PROMOTING', 'HALTED'],
+  PROMOTING: ['MONITORING', 'HALTED'],
+  MONITORING: ['PROMOTING', 'ROLLED_BACK', 'HALTED', 'IDLE'],
+  HALTED: ['ROLLED_BACK', 'COOLDOWN'],
+  ROLLED_BACK: ['COOLDOWN'],
+  COOLDOWN: ['IDLE']
+};
+export async function getRolloutRuntimeStateOnD1(db: D1Database): Promise<RolloutRuntimeStateOnD1> {
+  const row = await db.prepare(`SELECT rollout_state, cooldown_until_utc, updated_at_utc
+    FROM rollout_runtime_state WHERE state_id = 'current' LIMIT 1`).first<{
+      rollout_state: RolloutStateOnD1; cooldown_until_utc: string | null; updated_at_utc: string;
+    }>();
+  return row ? { state: row.rollout_state, cooldownUntilUtc: row.cooldown_until_utc, updatedAtUtc: row.updated_at_utc }
+    : { state: 'IDLE', cooldownUntilUtc: null, updatedAtUtc: new Date(0).toISOString() };
+}
+export async function listRolloutTransitionsOnD1(db: D1Database, limit = 200): Promise<RolloutTransitionOnD1[]> {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(1000, Math.trunc(limit))) : 200;
+  const result = await db.prepare(`SELECT transition_id, from_state, to_state, actor_id, reason, at_utc,
+    changed, idempotent FROM rollout_transitions ORDER BY at_utc DESC LIMIT ?`).bind(safeLimit).all<{
+      transition_id: string; from_state: RolloutStateOnD1; to_state: RolloutStateOnD1; actor_id: string;
+      reason: string; at_utc: string; changed: number; idempotent: number;
+    }>();
+  return (result.results ?? []).map(row => ({
+    transitionId: row.transition_id, from: row.from_state, to: row.to_state, actorId: row.actor_id,
+    reason: row.reason, atUtc: row.at_utc, changed: Boolean(row.changed), idempotent: Boolean(row.idempotent)
+  }));
+}
+export async function transitionRolloutStateOnD1(
+  db: D1Database, next: RolloutStateOnD1, actorId: string, reason: string
+): Promise<{ ok: true; state: RolloutRuntimeStateOnD1; transition: RolloutTransitionOnD1 } | {
+  ok: false; error: 'invalid_transition'; from: RolloutStateOnD1; to: RolloutStateOnD1;
+}> {
+  const current = await getRolloutRuntimeStateOnD1(db);
+  const atUtc = new Date().toISOString(), transitionId = crypto.randomUUID();
+  if (current.state !== next && !allowedRolloutTransitions[current.state].includes(next)) {
+    await db.prepare(`INSERT INTO rollout_transitions
+      (transition_id, from_state, to_state, actor_id, reason, at_utc, changed, idempotent, accepted, error_code)
+      VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 'invalid_transition')`).bind(
+        transitionId, current.state, next, actorId, reason, atUtc
+      ).run();
+    await appendOperatorAuditEventOnD1(db, actorId, 'rollout.transition_rejected', 'rollout_state_machine', {
+      from: current.state, to: next, reason, code: 'invalid_transition'
+    });
+    return { ok: false, error: 'invalid_transition', from: current.state, to: next };
+  }
+  const idempotent = current.state === next;
+  const transition: RolloutTransitionOnD1 = {
+    transitionId, from: current.state, to: next, actorId, reason, atUtc,
+    changed: !idempotent, idempotent
+  };
+  const state: RolloutRuntimeStateOnD1 = {
+    state: next, cooldownUntilUtc: current.cooldownUntilUtc, updatedAtUtc: atUtc
+  };
+  if (!db.batch) throw new Error('D1 batch support is required for rollout transitions');
+  const statements = [
+    db.prepare(`INSERT INTO rollout_transitions
+      (transition_id, from_state, to_state, actor_id, reason, at_utc, changed, idempotent, accepted, error_code)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, NULL)`).bind(
+        transitionId, current.state, next, actorId, reason, atUtc, idempotent ? 0 : 1, idempotent ? 1 : 0
+      )
+  ];
+  if (!idempotent) {
+    statements.push(db.prepare(`INSERT INTO rollout_runtime_state
+      (state_id, rollout_state, cooldown_until_utc, updated_at_utc)
+      VALUES ('current', ?, ?, ?)
+      ON CONFLICT(state_id) DO UPDATE SET rollout_state = excluded.rollout_state,
+        cooldown_until_utc = excluded.cooldown_until_utc, updated_at_utc = excluded.updated_at_utc`)
+      .bind(next, current.cooldownUntilUtc, atUtc));
+  }
+  const results = await db.batch(statements);
+  if (results.some(result => !result.success)) throw new Error('Rollout transition transaction failed');
+  await appendOperatorAuditEventOnD1(db, actorId, 'rollout.transition', 'rollout_state_machine', {
+    from: current.state, to: next, reason, idempotent
+  });
+  return { ok: true, state, transition };
+}
