@@ -28,14 +28,17 @@ function latestVersion(rows: MachineSummary[]): string | null {
   return latest?.version ?? null;
 }
 async function joinOne(db: D1Database, row: MachineSummary, latest: string | null, now: number): Promise<JoinedMachineSummaryOnD1> {
+  const accountId = typeof row.accountId === 'string' ? row.accountId : null;
+  const deviceId = typeof row.deviceId === 'string' ? row.deviceId : null;
+  const orgId = typeof row.orgId === 'string' ? row.orgId : null;
   const [account, device, organization, memberships] = await Promise.all([
-    row.accountId ? getAccount(db, row.accountId) : Promise.resolve(null),
-    row.deviceId ? getDeviceProfile(db, row.deviceId) : Promise.resolve(null),
-    row.orgId ? getOrganization(db, row.orgId) : Promise.resolve(null),
-    row.accountId ? listMembershipsForAccount(db, row.accountId) : Promise.resolve([])
+    accountId ? getAccount(db, accountId) : Promise.resolve(null),
+    deviceId ? getDeviceProfile(db, deviceId) : Promise.resolve(null),
+    orgId ? getOrganization(db, orgId) : Promise.resolve(null),
+    accountId ? listMembershipsForAccount(db, accountId) : Promise.resolve([])
   ]);
-  const membership = row.accountId && row.orgId
-    ? memberships.filter(item => item.accountId === row.accountId && item.orgId === row.orgId)
+  const membership = accountId && orgId
+    ? memberships.filter(item => item.accountId === accountId && item.orgId === orgId)
       .find(item => item.status === 'active') ?? memberships.find(item => item.status === 'invited') ?? null
     : null;
   const reported = Date.parse(row.reportedAtUtc);
