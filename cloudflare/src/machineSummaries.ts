@@ -19,6 +19,56 @@ export type MachineSummary = Record<string, unknown> & {
 
 const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
 const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+
+function normalizeReasonCode(value:unknown):string|null{
+ if(typeof value!=='string')return null;const v=value.trim();return v?v.replace(/-/g,'_').toLowerCase():null;
+}
+function normalizeReasonText(value:unknown):string|null{
+ if(typeof value!=='string')return null;const v=value.trim();return v||null;
+}
+function formatEpisodeDuration(seconds:number):string{
+ const total=Math.max(0,Math.round(seconds));if(total<60)return total+'s';
+ const hours=Math.floor(total/3600),minutes=Math.floor((total%3600)/60),secs=total%60;
+ if(hours>0)return minutes>0?hours+'h '+minutes+'m':hours+'h';
+ return secs>0&&minutes<3?minutes+'m '+secs+'s':minutes+'m';
+}
+function deriveAttentionReasonCode(explicit:unknown,kind:string):string{
+ const v=normalizeReasonCode(explicit);if(v)return v;
+ return kind==='away'?'away':kind==='context_excursion'?'context_excursion':
+  kind==='off_task_distraction'?'outside_focus_context':kind==='fragmentation_distraction'?'fragmentation_distraction':'steady_focus';
+}
+function deriveAttentionReasonText(explicit:unknown,kind:string,seconds:number,distractionSeconds:number):string{
+ const v=normalizeReasonText(explicit);if(v)return v;
+ return kind==='away'?'Away for '+formatEpisodeDuration(seconds)+'.':
+  kind==='context_excursion'?'Outside focus context for '+formatEpisodeDuration(seconds)+'.':
+  kind==='off_task_distraction'?'Stayed outside focus context for '+formatEpisodeDuration(distractionSeconds||seconds)+'.':
+  kind==='fragmentation_distraction'?'Rapid switching / fragmentation for '+formatEpisodeDuration(distractionSeconds||seconds)+'.':
+  'Steady focus episode.';
+}
+function deriveFocusReasonCode(explicit:unknown,state:string,kind:string):string{
+ const v=normalizeReasonCode(explicit);if(v)return v;
+ if(state==='reset')return kind==='away'?'long_break':kind==='off_task_distraction'||kind==='context_excursion'?'major_context_shift':kind==='fragmentation_distraction'?'instability_reset':'focus_episode_reset';
+ if(state==='pause')return kind==='away'?'break_pause':kind==='context_excursion'?'context_excursion':kind==='off_task_distraction'?'outside_focus_context':kind==='fragmentation_distraction'?'focus_unstable':'focus_episode_paused';
+ if(state==='decay')return kind==='away'?'extended_break_decay':kind==='context_excursion'?'context_excursion_decay':kind==='off_task_distraction'?'outside_focus_context_decay':kind==='fragmentation_distraction'?'focus_instability':'focus_episode_decay';
+ return 'focus_episode_active';
+}
+function deriveFocusReasonText(explicit:unknown,state:string,kind:string,seconds:number,distractionSeconds:number):string{
+ const v=normalizeReasonText(explicit);if(v)return v;
+ if(state==='reset')return kind==='away'?'Long break ended the focus episode after '+formatEpisodeDuration(seconds)+' away.':
+  kind==='off_task_distraction'?'Major context shift ended the focus episode after '+formatEpisodeDuration(distractionSeconds||seconds)+' outside the focus context.':
+  kind==='context_excursion'?'Major context shift ended the focus episode after '+formatEpisodeDuration(seconds)+' outside the focus context.':
+  kind==='fragmentation_distraction'?'Sustained instability ended the focus episode after '+formatEpisodeDuration(distractionSeconds||seconds)+'.':'Focus episode ended.';
+ if(state==='pause')return kind==='away'?'Focus episode is on hold during a break.':
+  kind==='context_excursion'?'Focus episode is preserved during a context excursion.':
+  kind==='off_task_distraction'?'Focus episode is on hold while away from the focus context.':
+  kind==='fragmentation_distraction'?'Focus episode is paused due to switching instability.':'Focus episode is paused.';
+ if(state==='decay')return kind==='away'?'Focus episode is fading during an extended break.':
+  kind==='context_excursion'?'Focus episode is decaying during an extended context excursion.':
+  kind==='off_task_distraction'?'Focus episode is decaying after extended absence from the focus context.':
+  kind==='fragmentation_distraction'?'Focus episode is decaying due to sustained switching instability.':'Focus episode is fading.';
+ return 'Focus episode active.';
+}
+
 const optionalString = (v: unknown): boolean => v === undefined || v === null || typeof v === 'string';
 
 export function normalizeMachineSummary(value: unknown): MachineSummary | null {
@@ -56,6 +106,12 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
     const trimmed = v.trim();
     return trimmed ? (max ? trimmed.slice(0,max) : trimmed) : null;
   };
+  const attentionKind = validKinds.includes(kind) ? kind : 'focus';
+  const attentionSeconds = finite(p.attentionSegmentSeconds) ? p.attentionSegmentSeconds : 0;
+  const distractionActive = typeof p.distractionEpisodeActive === 'boolean' ? p.distractionEpisodeActive :
+    ['off_task_distraction','fragmentation_distraction'].includes(attentionKind);
+  const distractionSeconds = finite(p.distractionEpisodeSeconds) ? p.distractionEpisodeSeconds :
+    (distractionActive ? attentionSeconds : 0);
   const canonical = {
     ...p,
     deviceId: normalizedOptional(p.deviceId) ?? undefined,
@@ -90,13 +146,16 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
     captureContext:(p.captureContext as string).trim(),calibrationStage:(p.calibrationStage as string).trim(),
     trustTier:(p.trustTier as string).trim(),reportedAtUtc: (p.reportedAtUtc as string).trim(),
     focusEpisodeQuality: quality, focusEpisodeSeconds: seconds, focusEpisodeState: state,
-    attentionSegmentKind: validKinds.includes(kind) ? kind : 'focus',
-    attentionSegmentSeconds: finite(p.attentionSegmentSeconds) ? p.attentionSegmentSeconds : 0,
-    distractionEpisodeActive: typeof p.distractionEpisodeActive === 'boolean' ? p.distractionEpisodeActive : ['off_task_distraction','fragmentation_distraction'].includes(kind),
-    distractionEpisodeSeconds: finite(p.distractionEpisodeSeconds) ? p.distractionEpisodeSeconds : (p.distractionEpisodeActive === true ? (finite(p.attentionSegmentSeconds) ? p.attentionSegmentSeconds : 0) : 0),
+    focusEpisodeReasonCode: deriveFocusReasonCode(p.focusEpisodeReasonCode,state,attentionKind),
+    focusEpisodeReasonText: deriveFocusReasonText(p.focusEpisodeReasonText,state,attentionKind,attentionSeconds,distractionSeconds),
+    attentionSegmentKind: attentionKind, attentionSegmentSeconds: attentionSeconds,
+    attentionSegmentReasonCode: deriveAttentionReasonCode(p.attentionSegmentReasonCode,attentionKind),
+    attentionSegmentReasonText: deriveAttentionReasonText(p.attentionSegmentReasonText,attentionKind,attentionSeconds,distractionSeconds),
+    distractionEpisodeActive: distractionActive, distractionEpisodeSeconds: distractionSeconds,
     pressureLevel: pressure, pressureConfidence: confidence,
     overloadLikelihood: finite(p.overloadLikelihood) ? p.overloadLikelihood : pressure,
-    breakPendingKind: breakKind, breakNeeded: p.breakNeeded === true || breakKind !== null,
+    breakPendingKind: breakKind, breakPendingAction: breakKind==='short_break'?'stretch_break_suggestion':breakKind==='long_break'?'break_suggestion':null,
+    breakNeeded: p.breakNeeded === true || breakKind !== null,
     taskContinuityScore: finite(p.taskContinuityScore) ? p.taskContinuityScore : quality,
     taskContinuitySeconds: finite(p.taskContinuitySeconds) ? p.taskContinuitySeconds : seconds,
     continuityState: typeof p.continuityState === 'string' && ['keep','pause','decay','reset'].includes(p.continuityState.trim().toLowerCase()) ? p.continuityState.trim().toLowerCase() : state
