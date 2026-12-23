@@ -4,8 +4,9 @@ import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountI
 import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOrganization, upsertDeviceProfile } from './devices.js';
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
-import { resolveAssignedRoleForUserOnD1 } from './rbacStore.js';
-import { listOperatorAuditEventsOnD1 } from './operatorAuditStore.js';
+import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
+import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1 } from './operatorAuditStore.js';
+import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -51,12 +52,77 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
   if (!token) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
   const identity = await authenticateAccountSession(db, token);
   if (!identity) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
+  const sessionRecord = await findAuthSessionRecordByToken(db, token);
   const context = await accountForUser(db, identity.userId);
   if (!context || context.account.accountId !== identity.accountId) {
     return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
   }
   const { user, account } = context;
   const effectiveRole = await resolveAssignedRoleForUserOnD1(db, user.user_id, user.role);
+  const rbacRoles = new Set<RbacRole>(['admin', 'operator', 'auditor', 'developer', 'viewer']);
+  const rbacScopes = new Set<RbacScope>(['fleet', 'agent']);
+  const requiresRecentReauth = (): boolean => {
+    const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
+    return Number.isFinite(expiry) && expiry > Date.now();
+  };
+  if (url.pathname.startsWith('/v1/rbac/')) {
+    if (url.pathname === '/v1/rbac/assignments' && method === 'GET') {
+      if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
+        return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+      }
+      const includeExpired = url.searchParams.get('include_expired') === 'true';
+      return json(await listRbacAssignmentsOnD1(db, includeExpired));
+    }
+    if (url.pathname === '/v1/rbac/assign' && method === 'POST') {
+      if (effectiveRole !== 'admin') return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
+      if (!requiresRecentReauth()) return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
+        message: 'Re-authentication is required for this sensitive action.' }, 403);
+      let payload: Record<string, unknown> = {};
+      try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
+      catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+      const userId = typeof payload.user_id === 'string' ? payload.user_id.trim() : '';
+      const role = typeof payload.role === 'string' ? payload.role : '';
+      const scope = typeof payload.scope === 'string' ? payload.scope : '';
+      const scopeId = typeof payload.scope_id === 'string' ? payload.scope_id.trim() : '';
+      const reason = typeof payload.reason === 'string' ? payload.reason.trim() : '';
+      const expiresAt = typeof payload.expires_at === 'string' ? payload.expires_at.trim() : '';
+      if (!userId || !scopeId || !rbacRoles.has(role as RbacRole) || !rbacScopes.has(scope as RbacScope)
+        || (expiresAt && !Number.isFinite(Date.parse(expiresAt)))) {
+        return json({ error_code: 'VALIDATION_ERROR', message: 'user_id, role, scope and scope_id are required; expiry must be a valid date.' }, 400);
+      }
+      const assignment = await assignRbacRoleOnD1(db, {
+        user_id: userId, role: role as RbacRole, scope: scope as RbacScope, scope_id: scopeId,
+        assigned_by: user.user_id, ...(reason ? { reason } : {}), ...(expiresAt ? { expires_at: expiresAt } : {})
+      });
+      await appendOperatorAuditEventOnD1(db, user.user_id, 'rbac.assign', 'rbac.assignment', {
+        user_id: userId, role, scope, scope_id: scopeId, result: 'ALLOWED'
+      });
+      return json({ ok: true, assignment });
+    }
+    if (url.pathname === '/v1/rbac/revoke' && method === 'POST') {
+      if (effectiveRole !== 'admin') return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
+      if (!requiresRecentReauth()) return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
+        message: 'Re-authentication is required for this sensitive action.' }, 403);
+      let payload: Record<string, unknown> = {};
+      try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
+      catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+      const userId = typeof payload.user_id === 'string' ? payload.user_id.trim() : '';
+      const role = typeof payload.role === 'string' ? payload.role : '';
+      const scope = typeof payload.scope === 'string' ? payload.scope : '';
+      const scopeId = typeof payload.scope_id === 'string' ? payload.scope_id.trim() : '';
+      if (!userId || !scopeId || !rbacRoles.has(role as RbacRole) || !rbacScopes.has(scope as RbacScope)) {
+        return json({ error_code: 'VALIDATION_ERROR', message: 'user_id, role, scope and scope_id are required.' }, 400);
+      }
+      const removed = await revokeRbacRoleOnD1(db, {
+        user_id: userId, role: role as RbacRole, scope: scope as RbacScope, scope_id: scopeId
+      });
+      await appendOperatorAuditEventOnD1(db, user.user_id, 'rbac.revoke', 'rbac.assignment', {
+        user_id: userId, role, scope, scope_id: scopeId, result: removed > 0 ? 'ALLOWED' : 'UNKNOWN'
+      });
+      return json({ ok: true, removed });
+    }
+    return json({ error: 'Route not yet migrated' }, 501);
+  }
   if (url.pathname.startsWith('/v1/audit/')) {
     if (effectiveRole !== 'admin') {
       return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole,
