@@ -68,3 +68,10 @@ Every other path returns HTTP 501. This is intentional: do not route production 
 Before a staging deployment, create a D1 database and replace `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.jsonc`. Apply the migration from the `cloudflare` directory using Wrangler. No Cloudflare secrets are needed for these two read-only routes. Do not import production data yet.
 
 Tests have been authored but have not been executed in this environment. The root TypeScript build does not currently include the `cloudflare/` directory; configure a dedicated Cloudflare test/typecheck workflow before treating the scaffold as validated.
+
+
+### Authentication persistence port (in progress)
+
+`src/authSessions.ts` now contains the D1-side session operations: create, lookup by SHA-256 token hash, update, single-session revocation, and refresh-family revocation. The D1 implementation uses Web Crypto rather than Node's `node:crypto`, and stores no plaintext bearer token. Tests cover token hashing, lookup, and revocation behaviour.
+
+This is a storage-layer port only. The Express authentication controllers and middleware are not yet running on Workers. Password verification is also not ported: the current production password format uses Node scrypt, so we must select and validate a Workers-compatible implementation that can still verify existing hashes before enabling D1-backed login. Do not switch login traffic yet.
