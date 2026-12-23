@@ -53,7 +53,7 @@ def parse_ddl(source: str):
     ):
         parsed.setdefault(table_name.lower(), set()).add(column_name.lower())
     indexes = set(re.findall(
-        r"CREATE INDEX IF NOT EXISTS\s+([a-z_][a-z0-9_]*)",
+        r"CREATE (?:UNIQUE )?INDEX IF NOT EXISTS\s+([a-z_][a-z0-9_]*)",
         source,
         re.IGNORECASE,
     ))
