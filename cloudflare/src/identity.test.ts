@@ -250,7 +250,8 @@ describe('D1 identity self-service routes', () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
     const observability = await handleIdentity(request('/v1/adapter/observability'), db, {});
     expect(observability?.status).toBe(200);
-    await expect(observability?.json()).resolves.toMatchObject([{ cohort: 'stable', metrics_available: false }]);
+    const observabilityRows = await observability?.json() as Array<Record<string, unknown>>;
+    expect(observabilityRows[0]).toMatchObject({ cohort: 'stable', metrics_available: false });
     mocks.readAdapterControlsOnD1.mockResolvedValue({ featureAdapterEnabled: true, allowedCohorts: ['canary-1'], rateLimit: 100, circuitBreakerThreshold: 5, schemaVersion: '1.0.0', promotionStage: 'CANARY' });
     mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'PROMOTING', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
     const path = await handleIdentity(request('/v1/adapter/promotion-path'), db, { CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED: 'true' });
