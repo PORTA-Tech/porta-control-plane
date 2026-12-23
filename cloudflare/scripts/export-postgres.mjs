@@ -44,7 +44,8 @@ const filesystemFiles = [
   'signer-public.pem'
 ];
 const hash = value => createHash('sha256').update(value).digest('hex');
-await mkdir(outDir, { recursive: true });
+await mkdir(path.dirname(outDir), { recursive: true });
+await mkdir(outDir); // refuse to overwrite an existing snapshot
 const client = new Client({
   connectionString: databaseUrl,
   ssl: /render\.com/i.test(databaseUrl) || /sslmode=require/i.test(databaseUrl)
