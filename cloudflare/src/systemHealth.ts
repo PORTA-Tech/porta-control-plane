@@ -426,7 +426,7 @@ function toNeedsAttention(trigger: TriggerView): {
   };
 }
 
-export async function evaluateSystemHealthOnD1(db: D1Database, env: Record<string, unknown> = {}): Promise<SystemHealthView> {
+async function evaluateSystemHealthUnlockedOnD1(db: D1Database, env: Record<string, unknown> = {}): Promise<SystemHealthView> {
   activeEnv = Object.fromEntries(Object.entries(env).map(([key, value]) => [key, value === undefined ? undefined : String(value)]));
   const [apiRows, uiRows, transitionRows, ageRows, streamState] = await Promise.all([
     db.prepare('SELECT timestamp_ms,method,path,status,duration_ms FROM system_api_samples WHERE timestamp_ms>=? ORDER BY timestamp_ms').bind(Date.now() - MAX_AGE_MS).all<ApiRequestSample>(),
@@ -740,4 +740,19 @@ export async function evaluateSystemHealthOnD1(db: D1Database, env: Record<strin
       ui_render_latency_p95_ms: uiRenderSeries
     }
   };
+}
+
+export async function evaluateSystemHealthOnD1(db: D1Database, env: Record<string, unknown> = {}): Promise<SystemHealthView> {
+  const owner = crypto.randomUUID();
+  const now = new Date();
+  const lease = new Date(now.getTime() + 120_000).toISOString();
+  const acquired = await db.prepare(`UPDATE system_health_evaluation_lock SET owner_token=?,lease_until_utc=?
+    WHERE lock_id='system-health-evaluation' AND (owner_token IS NULL OR lease_until_utc IS NULL OR lease_until_utc<=?)`)
+    .bind(owner, lease, now.toISOString()).run();
+  if ((acquired.meta?.changes ?? 0) !== 1) throw new Error('System health evaluation is already running; retry shortly.');
+  try { return await evaluateSystemHealthUnlockedOnD1(db, env); }
+  finally {
+    await db.prepare(`UPDATE system_health_evaluation_lock SET owner_token=NULL,lease_until_utc=NULL
+      WHERE lock_id='system-health-evaluation' AND owner_token=?`).bind(owner).run();
+  }
 }
