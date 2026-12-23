@@ -54,10 +54,10 @@ CREATE TABLE IF NOT EXISTS devices (
       revoked_at TEXT NULL,
       payload_json TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    
-      device_secret_hash TEXT
-      device_secret_created_at_utc TEXT);
+      updated_at TEXT NOT NULL,
+      device_secret_hash TEXT NULL,
+      device_secret_created_at_utc TEXT NULL
+    );
 
 CREATE TABLE IF NOT EXISTS device_credential_issuances (
       issuance_id TEXT PRIMARY KEY,
@@ -148,10 +148,10 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
       reauth_expires_at_utc TEXT NOT NULL,
       revoked_at_utc TEXT NULL,
       created_at_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      updated_at_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-    
-      session_type TEXT NOT NULL DEFAULT 'access'
-      refresh_family_id TEXT);
+      updated_at_utc TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      session_type TEXT NOT NULL DEFAULT 'access',
+      refresh_family_id TEXT NULL
+    );
 
 CREATE TABLE IF NOT EXISTS growth_events (
       event_id TEXT PRIMARY KEY,
@@ -315,11 +315,11 @@ CREATE TABLE IF NOT EXISTS sent_reports (
       requested_at_utc  TEXT NOT NULL,
       sent_at_utc       TEXT NULL,
       send_state        TEXT        NOT NULL DEFAULT 'pending',
-      send_error        TEXT        NOT NULL DEFAULT ''
-    
-      page_token TEXT
-      page_html TEXT NOT NULL DEFAULT ''
-      summary TEXT NOT NULL DEFAULT '');
+      send_error        TEXT        NOT NULL DEFAULT '',
+      page_token         TEXT        NULL,
+      page_html          TEXT        NOT NULL DEFAULT '',
+      summary            TEXT        NOT NULL DEFAULT ''
+    );
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_primary_email
       ON accounts (primary_email);
