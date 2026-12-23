@@ -44,15 +44,26 @@ export async function listGrowthEventsForAccountOnD1(db: D1Database, accountId: 
     FROM growth_events WHERE account_id = ? ORDER BY occurred_at_utc ASC, event_key ASC`).bind(accountId).all<GrowthEventRow>();
   return (result.results ?? []).map(mapGrowthEvent);
 }
+type ActiveDayRow = {
+  account_id: string; activity_date: string; first_activity_at_utc: string; last_activity_at_utc: string;
+  last_machine_id: string | null; source_count: number; updated_at_utc: string;
+};
+function mapActiveDay(row: ActiveDayRow): AccountActiveDayRecordOnD1 {
+  return {
+    accountId: row.account_id, activityDate: row.activity_date,
+    firstActivityAtUtc: row.first_activity_at_utc, lastActivityAtUtc: row.last_activity_at_utc,
+    lastMachineId: row.last_machine_id, sourceCount: row.source_count, updatedAtUtc: row.updated_at_utc
+  };
+}
 export async function listAccountActiveDaysOnD1(db: D1Database): Promise<AccountActiveDayRecordOnD1[]> {
   const result = await db.prepare(`SELECT account_id, activity_date, first_activity_at_utc, last_activity_at_utc,
     last_machine_id, source_count, updated_at_utc FROM account_active_day ORDER BY activity_date ASC, account_id ASC`)
-    .all<AccountActiveDayRecordOnD1>();
-  return (result.results ?? []).map(row => ({ ...row }));
+    .all<ActiveDayRow>();
+  return (result.results ?? []).map(mapActiveDay);
 }
 export async function listAccountActiveDaysForAccountOnD1(db: D1Database, accountId: string): Promise<AccountActiveDayRecordOnD1[]> {
   const result = await db.prepare(`SELECT account_id, activity_date, first_activity_at_utc, last_activity_at_utc,
     last_machine_id, source_count, updated_at_utc FROM account_active_day
-    WHERE account_id = ? ORDER BY activity_date ASC`).bind(accountId).all<AccountActiveDayRecordOnD1>();
-  return (result.results ?? []).map(row => ({ ...row }));
+    WHERE account_id = ? ORDER BY activity_date ASC`).bind(accountId).all<ActiveDayRow>();
+  return (result.results ?? []).map(mapActiveDay);
 }
