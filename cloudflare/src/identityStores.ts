@@ -7,6 +7,28 @@ export async function getAccount(db: D1Database, id: string): Promise<AccountPro
   const row = await db.prepare('SELECT payload_json FROM accounts WHERE account_id = ? LIMIT 1').bind(id).first<{payload_json: AccountProfile|string}>();
   return row ? decode(row.payload_json) : null;
 }
+export async function getAccountByPrimaryEmail(db: D1Database, email: string): Promise<AccountProfile | null> {
+  const row = await db.prepare('SELECT payload_json FROM accounts WHERE LOWER(primary_email) = LOWER(?) LIMIT 1').bind(email).first<{payload_json: AccountProfile|string}>();
+  return row ? decode(row.payload_json) : null;
+}
+export async function upsertAccount(db: D1Database, account: AccountProfile): Promise<void> {
+  await db.prepare(`INSERT INTO accounts (
+    account_id, primary_email, display_name, email_verified, status, auth_provider,
+    last_login_at, payload_json, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(account_id) DO UPDATE SET
+    primary_email = excluded.primary_email,
+    display_name = excluded.display_name,
+    email_verified = excluded.email_verified,
+    status = excluded.status,
+    auth_provider = excluded.auth_provider,
+    last_login_at = excluded.last_login_at,
+    payload_json = excluded.payload_json,
+    updated_at = excluded.updated_at`)
+    .bind(account.accountId, account.primaryEmail, account.displayName, account.emailVerified ? 1 : 0,
+      account.status, account.authProvider ?? null, account.lastLoginAt ?? null, JSON.stringify(account),
+      account.createdAt, account.updatedAt).run();
+}
 export async function getOrganization(db: D1Database, id: string): Promise<OrganizationProfile | null> {
   const row = await db.prepare('SELECT payload_json FROM organizations WHERE org_id = ? LIMIT 1').bind(id).first<{payload_json: OrganizationProfile|string}>();
   return row ? decode(row.payload_json) : null;
