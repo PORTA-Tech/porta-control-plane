@@ -3,7 +3,7 @@
  * Build (and optionally apply) a D1 import from export-postgres.mjs output.
  *
  * Default is DRY RUN: writes bounded SQL batches under <snapshot>/d1-import.
- * Add --apply to execute them against the named REMOTE D1 database.
+ * Add --apply --confirm-staging to execute them against a clearly named REMOTE staging D1 database.
  * Run only against a fresh staging database after applying all migrations.
  */
 import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
@@ -21,10 +21,16 @@ function arg(name, fallback) {
 const snapshot = path.resolve(arg('--snapshot', './migration-export'));
 const database = arg('--database', 'reporta-control-plane-staging');
 const apply = args.includes('--apply');
+if (apply && !args.includes('--confirm-staging')) {
+  throw new Error('Refusing remote D1 writes without the explicit --confirm-staging flag.');
+}
+if (apply && !/staging/i.test(database)) {
+  throw new Error('Refusing remote D1 writes: database name must clearly identify a staging database.');
+}
 const manifest = JSON.parse(await readFile(path.join(snapshot, 'manifest.json'), 'utf8'));
 if (manifest.format !== 'reporta-postgres-export-v1') throw new Error('Unsupported export manifest.');
 const outDir = path.join(snapshot, 'd1-import');
-await mkdir(outDir, { recursive: true });
+await mkdir(outDir); // fail if an earlier import output exists; prevents stale SQL batches
 
 function sqlValue(value) {
   if (value === null || value === undefined) return 'NULL';
