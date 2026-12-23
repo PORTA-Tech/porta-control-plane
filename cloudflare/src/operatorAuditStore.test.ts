@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -34,6 +34,21 @@ describe('D1 operator audit and outbox', () => {
     expect(statement.bind).toHaveBeenCalledWith(1);
     expect(all).toHaveBeenCalledTimes(2);
   });
+  it('dispatches pending outbox records idempotently through one D1 batch each', async () => {
+    const { db, all, batch } = database();
+    all.mockResolvedValue({ results: [{
+      outbox_id: 'outbox-1', dedupe_key: 'event-1', topic: 'audit.event',
+      created_at_utc: '2026-12-23T08:00:00.000Z', payload_json: '{"eventId":"event-1"}',
+      delivered_at_utc: null, attempts: 0, last_error: null
+    }] });
+    batch.mockResolvedValue([{ meta: { changes: 1 } }, { meta: { changes: 1 } }]);
+    await expect(dispatchAuditOutboxOnD1(db, 10)).resolves.toEqual({
+      scanned: 1, delivered: 1, skipped: 0, failed: 0
+    });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(2);
+  });
+
   it('reports queued, delivered and pending outbox counts', async () => {
     const { db, first } = database();
     await expect(getAuditOutboxStatusOnD1(db)).resolves.toEqual({ queued: 4, delivered: 3, pending: 1 });
