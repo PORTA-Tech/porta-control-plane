@@ -17,6 +17,7 @@ import { handleWeeklyDigest } from './src/weeklyDigest.js';
 import { handleDailyDigest, runDailyDigestFallbackOnD1 } from './src/dailyDigest.js';
 
 interface Env {
+  PORTA_OPERATOR_KEY?: string;
   DB: D1Database;
   RESEND_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
