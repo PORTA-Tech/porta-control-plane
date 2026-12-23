@@ -125,4 +125,10 @@ describe('D1 identity self-service routes', () => {
     expect(response?.status).toBe(200);
     await expect(response?.json()).resolves.toMatchObject({ ok: true, device: { status: 'revoked' } });
   });
+  it('blocks admin identity endpoints for non-admin users', async () => {
+    const response = await handleIdentity(request('/v1/admin/accounts/account-2'), db);
+    expect(response?.status).toBe(403);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'RBAC_DENIED' });
+  });
+
 });
