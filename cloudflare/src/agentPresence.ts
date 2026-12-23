@@ -38,3 +38,5 @@ export function recordTelemetryBatch(batch:unknown):number {
   return count;
 }
 export function listPresence():AgentPresence[]{return Array.from(presence.values());}
+
+export function clearPresenceForTests():void{presence.clear();}
