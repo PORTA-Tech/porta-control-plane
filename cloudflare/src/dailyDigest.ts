@@ -85,8 +85,8 @@ export async function handleDailyDigest(request:Request,env:Env):Promise<Respons
  const base=(env.PORTA_PUBLIC_BASE_URL??url.origin).replace(/\/$/,'');
  const {subject,html}=await buildDigestEmail(payload,base+'/launch',history,profile.firstName??null,env.DB,env.ANTHROPIC_API_KEY??'');
  const sent=await sendEmail(env,profile.primaryEmail,subject,html),stamp=new Date().toISOString();
- await appendDigestLogEntryOnD1(env.DB,{machineId,accountId,dateLocal,trackedSeconds,fired:sent,failureReason:sent?null:'send_failed',sentAtUtc:stamp});
  await finishDailyDigestSendOnD1(env.DB,accountId,dateLocal,sent,sent?null:'send_failed');
+ await appendDigestLogEntryOnD1(env.DB,{machineId,accountId,dateLocal,trackedSeconds,fired:sent,failureReason:sent?null:'send_failed',sentAtUtc:stamp});
  try{await writeStats(env.DB,accountId,body,payload);}catch{/* email result is authoritative; stats can be retried */}
  return json({accepted:true,sent,...(!sent?{reason:'send_failed'}:{})},202);
 }
