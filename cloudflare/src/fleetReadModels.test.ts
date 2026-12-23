@@ -19,6 +19,22 @@ const summary = {
   lastAcceptedInputAgeSeconds: 5
 };
 describe('D1 fleet read models', () => {
+  it('reuses account, organization, membership and device reads across fleet rows', async () => {
+    vi.mocked(listMachineSummariesOnD1).mockResolvedValue([
+      summary as never, { ...summary, machineId: 'machine-2' } as never
+    ]);
+    vi.mocked(getAccount).mockResolvedValue({ displayName: 'User Name', primaryEmail: 'user@example.com' } as never);
+    vi.mocked(getOrganization).mockResolvedValue({ orgName: 'Org' } as never);
+    vi.mocked(listMembershipsForAccount).mockResolvedValue([{ accountId: 'account-1', orgId: 'org-1', status: 'active', role: 'owner' }] as never);
+    vi.mocked(getDeviceProfile).mockResolvedValue({ status: 'active', revokedAt: null } as never);
+    const rows = await listJoinedMachineSummariesOnD1({} as D1Database);
+    expect(rows).toHaveLength(2);
+    expect(getAccount).toHaveBeenCalledTimes(1);
+    expect(getOrganization).toHaveBeenCalledTimes(1);
+    expect(listMembershipsForAccount).toHaveBeenCalledTimes(1);
+    expect(getDeviceProfile).toHaveBeenCalledTimes(1);
+  });
+
   it('does not borrow a membership role from a different organization', async () => {
     vi.mocked(listMachineSummariesOnD1).mockResolvedValue([summary as never]);
     vi.mocked(getAccount).mockResolvedValue(null);
