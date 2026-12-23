@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -34,6 +34,21 @@ describe('D1 operator audit and outbox', () => {
     expect(statement.bind).toHaveBeenCalledWith(1);
     expect(all).toHaveBeenCalledTimes(2);
   });
+  it('reads D1 audit alert history and resolves an active alert by appending history', async () => {
+    const { db, all, run } = database();
+    all.mockResolvedValue({ results: [{
+      history_id: 'history-1', alert_id: 'alert123', alert_type: 'latency_breach',
+      severity: 'warning', status: 'active', first_seen_at: '2026-12-23T08:00:00.000Z',
+      last_seen_at: '2026-12-23T08:01:00.000Z', target_service: 'agent',
+      correlation_id: 'corr-1', threshold: 'latency > 2s', reason: 'Latency high',
+      created_at_utc: '2026-12-23T08:01:00.000Z'
+    }] });
+    await expect(readAuditAlertHistoryOnD1(db, 10)).resolves.toMatchObject([{ alert_id: 'alert123', status: 'active' }]);
+    await expect(readActiveAuditAlertsOnD1(db, 10)).resolves.toMatchObject([{ alert_id: 'alert123' }]);
+    await expect(resolveAuditAlertOnD1(db, 'alert123')).resolves.toMatchObject({ alert_id: 'alert123', status: 'resolved' });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('reads and updates the D1 sensitive policy using safe defaults', async () => {
     const { db, run } = database();
     await expect(readSensitivePolicyOnD1(db)).resolves.toMatchObject({
