@@ -36,7 +36,11 @@ function database(initialState?: Record<string, unknown>) {
           if (sql.includes('INSERT INTO policy_engine_runtime_state')) stateJson = String(values[0]);
           else if (sql.includes('INSERT INTO signed_intervention_commands')) commands.push(JSON.parse(String(values[10])) as Record<string, unknown>);
           else if (sql.includes('INSERT OR IGNORE INTO audit_decision_traces')) traces.push({
-            trace_id: values[0], signature_json: values[12], action_decision: values[8]
+            trace_id: values[0], correlation_id: values[1], timestamp: values[2],
+            policy_id: values[3], state_version: values[4], target_service: values[5],
+            metrics_snapshot_json: values[6], condition_result: values[7],
+            action_decision: values[8], action_parameters_json: values[9],
+            confidence_score: values[10], triggered_by: values[11], signature_json: values[12]
           });
           else if (sql.includes('INSERT INTO audit_metrics')) {
             const key = String(values[0]); metrics.set(key, Number(values[2]));
@@ -97,7 +101,22 @@ describe('Cloudflare D1 policy engine', () => {
     expect(signature_input_hash).toBe(expectedHash);
     expect(verify(null, Buffer.from(expectedHash, 'utf8'), signingKeyForVerification, Buffer.from(command.signature.signature, 'base64'))).toBe(true);
     expect(commands).toHaveLength(1);
-    expect(JSON.parse(String(traces[0]?.signature_json)).signature).not.toBe('');
+    const trace = traces.find(item => item.action_decision === 'intervene')!;
+    const traceSignature = JSON.parse(String(trace.signature_json)) as {
+      algorithm: string; key_id: string; signature: string;
+    };
+    const unsignedTrace = {
+      trace_id: trace.trace_id, correlation_id: trace.correlation_id, timestamp: trace.timestamp,
+      policy_id: trace.policy_id, state_version: trace.state_version, target_service: trace.target_service,
+      metrics_snapshot: JSON.parse(String(trace.metrics_snapshot_json)),
+      condition_result: Boolean(trace.condition_result), action_decision: trace.action_decision,
+      action_parameters: JSON.parse(String(trace.action_parameters_json)),
+      confidence_score: trace.confidence_score, triggered_by: trace.triggered_by
+    };
+    const traceHash = createHash('sha256').update(canonicalize(unsignedTrace)).digest('hex');
+    expect(traceSignature).toMatchObject({ algorithm: 'Ed25519', key_id: 'cp-root-key-01' });
+    expect(verify(null, Buffer.from(traceHash, 'utf8'), signingKeyForVerification,
+      Buffer.from(traceSignature.signature, 'base64'))).toBe(true);
     expect(audit).toHaveLength(2);
     await expect(getPolicyEngineStateOnD1(db, 'prod', 'payments-api')).resolves.toMatchObject({ replicas: 10, version: 1 });
   });
