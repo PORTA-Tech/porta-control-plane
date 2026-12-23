@@ -222,3 +222,25 @@ Daily digest delivery, the server-side daily fallback cron, and message rotation
 The Worker now ports the production daily digest email renderer and authenticated `POST /api/agent/daily-digest` route. It preserves the production Dubai send-window and future-date guards, the one-hour minimum activity threshold, account-wide duplicate suppression, the daily email layout, Ari's task-grounded narrative call, and the D1 daily-stats/history update. A D1 account/date claim prevents concurrent sends and allows stale/failed claims to be recovered without weakening the duplicate-send guard.
 
 A dedicated 20:30 UTC Cron now finds accounts with at least one hour of tracked time in the previous Dubai calendar day, skips accounts whose agent already sent, claims one account/date send, builds the server-fallback version of the daily email, sends through Resend, and records the result. The fallback is scheduled separately from the two-minute category job. Message-template rotation is stored in D1, but the live daily email path uses the current task-grounded narrative rather than the legacy template selector.
+
+
+### Operator RBAC, audit and configuration port (in progress)
+
+The Cloudflare branch now contains additional D1-backed operator infrastructure:
+
+- Scoped RBAC assignments with active-role resolution applied to identity authorization and auth-session responses.
+- Session-protected RBAC assignment/list/revoke and effective-permission routes. Sensitive writes require an admin role and recent re-authentication.
+- Role definitions, scoped permissions-matrix visibility, security-event reads, device-credential issuance history, and D1 sensitive-policy reads/updates.
+- D1 operator audit events, durable audit outbox enqueue/dispatch state, append-only alert history and resolution, decision-trace reads, Ed25519 replay verification, and audit metric aggregation.
+- D1 configuration ledger with SHA-256 hash-chain verification, runtime config state, current/diff/integrity reads, and signed config submission using Ed25519 or ECDSA P-256 verification.
+
+The corresponding D1 tables are in migration `0003_operator_audit_outbox.sql`. The D1 configuration ledger deliberately uses a separate append ID from `config_seq`, because rejected or non-monotonic submissions must still be recorded even when the same config sequence appears more than once.
+
+Before staging config-signature tests, configure these Worker bindings from the existing control-plane trust configuration:
+
+- `CONTROL_PLANE_PUBLIC_KEY_PEM`: trusted public key used to verify signed config envelopes.
+- `CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM`: public key used to verify Ed25519 decision-trace signatures.
+- `CONTROL_PLANE_TRUSTED_ISSUERS`: comma-separated issuer allowlist; defaults to `control-plane` when unset.
+- `CONTROL_PLANE_CLOCK_SKEW_MS`: permitted clock skew; defaults to `30000`.
+
+The private signing key must never be placed in source control or chat. These endpoints are still a partial port: decision-trace writes and the complete hash-chain import/reconciliation workflow are not yet implemented; the global `x-operator-key` auth mode and complete route-policy table remain outstanding. A successful CI run does not prove the signature algorithms against the production keys or establish runtime CPU/performance behaviour.
