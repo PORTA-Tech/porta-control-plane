@@ -4,7 +4,8 @@ import {
   createAuthSessionRecord,
   findAuthSessionRecordByToken,
   revokeAuthSessionFamilyRecords,
-  revokeAuthSessionRecord
+  revokeAuthSessionRecord,
+  updateAuthSessionRecord
 } from './authSessions.js';
 import { findAuthUserRecordByUserId, verifyAuthUserPasswordOnD1 } from './authUsers.js';
 import { getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
@@ -180,6 +181,32 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
       }
     }
     return json({ ok: true });
+  }
+
+  if (url.pathname === '/api/auth/reauth' && method === 'POST') {
+    const token = bearerToken(request);
+    if (!token) return json({ error_code: 'UNAUTHORIZED', message: 'Bearer token is required.' }, 401);
+    const session = await findAuthSessionRecordByToken(env.DB, token);
+    const expiry = session ? Date.parse(session.expires_at_utc) : NaN;
+    if (!session || session.session_type !== 'access' || session.revoked_at_utc ||
+        !Number.isFinite(expiry) || expiry <= Date.now()) {
+      return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    }
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>;
+    } catch { /* handled as missing password */ }
+    const password = typeof payload.password === 'string' ? payload.password : '';
+    if (!password) return json({ error_code: 'VALIDATION_ERROR', message: 'password is required for re-auth.' }, 400);
+    const user = await verifyAuthUserPasswordOnD1(env.DB, session.user_id, password);
+    if (!user) return json({ error_code: 'INVALID_CREDENTIALS', message: 'Invalid credentials.' }, 401);
+    const reauthExpiry = addMinutes(new Date(), positiveMinutes(env.AUTH_REAUTH_TTL_MINUTES, 10));
+    const updated = await updateAuthSessionRecord(env.DB, {
+      session_id: session.session_id, reauth_expires_at_utc: reauthExpiry, updated_at_utc: new Date().toISOString()
+    });
+    if (!updated) return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    return json({ ok: true, reauth_expires_at_utc: updated.reauth_expires_at_utc });
   }
 
   if (url.pathname === '/api/auth/me' && method === 'GET') {
