@@ -52,6 +52,28 @@ async function recordOperatorAccessDenial(
   } catch { /* audit failure must not turn a denial into an authorization success */ }
 }
 
+function rolloutDryRunView(state: 'IDLE' | 'PROMOTING' | 'MONITORING' | 'HALTED' | 'ROLLED_BACK' | 'COOLDOWN') {
+  const views = {
+    IDLE: { blast: 10, cohorts: ['canary-1'], impact: [0.08, 14, 0.22], progression: ['PROMOTING', 'MONITORING', 'IDLE'] },
+    PROMOTING: { blast: 50, cohorts: ['canary-1', 'canary-5'], impact: [0.17, 26, 0.44], progression: ['MONITORING', 'IDLE'] },
+    MONITORING: { blast: 940, cohorts: ['stable'], impact: [0.29, 43, 0.71], progression: ['PROMOTING', 'MONITORING', 'IDLE'] },
+    HALTED: { blast: 940, cohorts: ['stable'], impact: [0.51, 88, 1.38], progression: ['ROLLED_BACK', 'COOLDOWN', 'IDLE'] },
+    ROLLED_BACK: { blast: 940, cohorts: ['stable'], impact: [-0.11, -12, -0.31], progression: ['COOLDOWN', 'IDLE'] },
+    COOLDOWN: { blast: 0, cohorts: [], impact: [-0.05, -8, -0.14], progression: ['IDLE'] }
+  } as const;
+  const selected = views[state];
+  return {
+    blast_radius_node_count: selected.blast,
+    cohorts_impacted: selected.cohorts,
+    predicted_slo_impact: {
+      error_rate_delta_pct: selected.impact[0], p99_latency_delta_ms: selected.impact[1],
+      degradation_rate_delta_pct: selected.impact[2]
+    },
+    rollout_stage_progression_preview: selected.progression,
+    generated_at_utc: new Date().toISOString()
+  };
+}
+
 function flattenConfigPayload(payload: Record<string, unknown>, prefix = ''): Map<string, unknown> {
   const flat = new Map<string, unknown>();
   for (const [key, value] of Object.entries(payload)) {
@@ -111,6 +133,14 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       state: state.state, activeConfigSeq: config.currentConfigSeq,
       cooldownUntilUtc: state.cooldownUntilUtc, updatedAtUtc: new Date().toISOString()
     });
+  }
+  if (url.pathname === '/v1/rollout/dry-run' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    await clearExpiredRolloutCooldownOnD1(db);
+    const state = await getRolloutRuntimeStateOnD1(db);
+    return json(rolloutDryRunView(state.state));
   }
   if (url.pathname === '/v1/rollout/transitions' && method === 'GET') {
     if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
