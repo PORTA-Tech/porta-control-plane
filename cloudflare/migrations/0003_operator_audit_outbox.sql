@@ -137,3 +137,9 @@ CREATE TABLE IF NOT EXISTS rollout_transitions (
 );
 CREATE INDEX IF NOT EXISTS idx_rollout_transitions_time
   ON rollout_transitions (at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS rollout_validation_reports (
+  report_id TEXT PRIMARY KEY CHECK (report_id = 'current'),
+  report_json TEXT NOT NULL,
+  updated_at_utc TEXT NOT NULL
+);
