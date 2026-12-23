@@ -21,7 +21,10 @@ expected = {
     "app_category_labels", "sent_reports", "rbac_assignments", "operator_audit_events",
     "audit_outbox", "audit_dispatch_log", "security_sensitive_policy", "audit_alert_history",
     "audit_decision_traces", "audit_metrics", "config_ledger", "config_runtime_state",
-    "rollout_runtime_state", "rollout_transitions", "rollout_validation_reports", "adapter_runtime_state"
+    "rollout_runtime_state", "rollout_transitions", "rollout_validation_reports", "adapter_runtime_state",
+    "policy_engine_runtime_state", "signed_intervention_commands", "policy_engine_execution_lock",
+    "slo_metric_samples", "slo_gate_state", "slo_evaluation_lock",
+    "cohort_trend_samples", "cohort_regression_events", "cohort_evaluation_lock"
 }
 missing = expected - tables
 if missing:
