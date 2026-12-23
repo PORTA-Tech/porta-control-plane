@@ -48,7 +48,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 - /health and public GET /r/:token.
 - /api/reports/* sender lookup, summary, preview, send, and delete.
 - /api/device/* device registration/link/unlink and credential flows.
-- POST /api/agent/action-events with device-auth-mode enforcement and idempotent D1 persistence.
+- POST /api/agent/action-events with device-auth-mode enforcement, per-batch device-profile reconciliation, and idempotent D1 persistence.
 - POST /api/agent/machine-summary ingestion with required-field validation, canonical focus/continuity aliases, D1 upsert, anonymous-inventory handling, and device-credential-to-device matching. This remains a partial port: machine-summary read surfaces in the operator API are not yet ported, and full parity tests against the existing agent DTO are still required.
 - POST /api/agent/heartbeat and POST /api/agent/telemetry with matching request validation and response shapes. Presence currently uses isolate-local memory, as the original presence store did process-local; Cloudflare isolate distribution means this is not fleet-wide durable presence and must be replaced with D1/DO before operational use.
 - POST /api/agent/daily-stats with D1 upsert, focus/score derivation, coarse top-app and label normalization, goal/midday-answer preservation, and best-effort user-history recomputation to D1.
