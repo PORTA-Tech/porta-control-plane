@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { generateKeyPairSync } from 'node:crypto';
+import { createHash, createPublicKey, generateKeyPairSync, verify } from 'node:crypto';
 import type { D1Database, D1PreparedStatement } from './sentReports.js';
 import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './policyEngine.js';
 
@@ -45,9 +45,16 @@ function database() {
   } as unknown as D1Database;
   return { db, commands, traces, metrics, audit, getState: () => stateJson };
 }
+function canonicalize(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalize).join(',')}]`;
+  return `{${Object.entries(value as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, item]) => `${JSON.stringify(key)}:${canonicalize(item)}`).join(',')}}`;
+}
+const signingPair = generateKeyPairSync('ed25519');
+const signingKeyForVerification = signingPair.publicKey;
 function signingKey() {
-  const pair = generateKeyPairSync('ed25519');
-  return pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  return signingPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 }
 const cpuRequest = (timestamp: string, extra: Record<string, unknown> = {}) => ({
   environment: 'prod', service: 'payments-api', region: 'us-east-1', timestamp,
@@ -66,6 +73,11 @@ describe('Cloudflare D1 policy engine', () => {
       signature: { algorithm: 'Ed25519', key_id: 'cp-root-key-01' }
     });
     expect(result.signed_commands[0]?.signature.signature).not.toBe('');
+    const command = result.signed_commands[0]!;
+    const { signature: _signature, signature_input_hash, ...signedPayload } = command;
+    const expectedHash = createHash('sha256').update(canonicalize(signedPayload)).digest('hex');
+    expect(signature_input_hash).toBe(expectedHash);
+    expect(verify(null, Buffer.from(expectedHash, 'utf8'), createPublicKey(signingKeyForVerification), Buffer.from(command.signature.signature, 'base64'))).toBe(true);
     expect(commands).toHaveLength(1);
     expect(JSON.parse(String(traces[0]?.signature_json)).signature).not.toBe('');
     expect(audit).toHaveLength(2);
