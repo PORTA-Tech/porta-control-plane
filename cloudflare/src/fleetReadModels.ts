@@ -137,5 +137,6 @@ export async function listRecentJoinedMachineActionEventsOnD1(
   db: D1Database, limit = 100
 ): Promise<JoinedMachineActionOnD1[]> {
   const rows = await listRecentMachineActionEventsOnD1(db, limit);
-  return Promise.all(rows.map(row => joinActionOnD1(db, row)));
+  const cache = new IdentityJoinCacheOnD1();
+  return Promise.all(rows.map(row => joinActionOnD1(db, row, cache)));
 }
