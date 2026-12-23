@@ -1,6 +1,7 @@
 import type { AuthProvider } from '@porta/api-contracts';
 import type { AuthRole, AuthUserStatus, UserSource } from '../../src/store/authUserStore.js';
 import type { D1Database } from './sentReports.js';
+import { PASSWORD_HASH_ALGORITHM, verifyPasswordScryptV1 } from './passwords.js';
 
 export interface StoredAuthUserRecord {
   account_id: string;
@@ -158,4 +159,20 @@ export async function updateAuthUserPasswordRecord(
     WHERE LOWER(user_id) = LOWER(?)
   `).bind(passwordHash, passwordAlgo, new Date().toISOString(), userId).run();
   return (result.meta?.changes ?? 0) > 0;
+}
+
+
+/**
+ * Verifies a stored production-format password hash without changing or upgrading it.
+ * Suspended/deleted users and unknown password algorithms fail closed.
+ */
+export async function verifyAuthUserPasswordOnD1(
+  db: D1Database,
+  userId: string,
+  password: string
+): Promise<StoredAuthUserRecord | null> {
+  if (!password) return null;
+  const user = await findAuthUserRecordByUserId(db, userId);
+  if (!user || user.status !== 'active' || user.password_algo !== PASSWORD_HASH_ALGORITHM) return null;
+  return await verifyPasswordScryptV1(user.password_hash, password) ? user : null;
 }
