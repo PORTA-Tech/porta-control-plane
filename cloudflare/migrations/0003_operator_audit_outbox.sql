@@ -62,3 +62,23 @@ CREATE TABLE IF NOT EXISTS audit_alert_history (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_alert_history_alert
   ON audit_alert_history (alert_id, created_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS audit_decision_traces (
+  trace_id TEXT PRIMARY KEY,
+  correlation_id TEXT NOT NULL,
+  timestamp TEXT NOT NULL,
+  policy_id TEXT NOT NULL,
+  state_version INTEGER NOT NULL,
+  target_service TEXT NOT NULL,
+  metrics_snapshot_json TEXT NOT NULL,
+  condition_result INTEGER NOT NULL,
+  action_decision TEXT NOT NULL,
+  action_parameters_json TEXT NOT NULL,
+  confidence_score REAL NOT NULL,
+  triggered_by TEXT NOT NULL,
+  signature_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_decision_traces_time
+  ON audit_decision_traces (timestamp DESC);
+CREATE INDEX IF NOT EXISTS idx_audit_decision_traces_correlation
+  ON audit_decision_traces (correlation_id);
