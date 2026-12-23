@@ -479,3 +479,15 @@ CREATE TABLE IF NOT EXISTS narrative_line_cache (
   created_at_utc TEXT NOT NULL,
   PRIMARY KEY (account_id, date_local, kind)
 );
+
+CREATE TABLE IF NOT EXISTS agent_presence (
+  agent_id TEXT PRIMARY KEY,
+  last_heartbeat_utc TEXT NOT NULL,
+  heartbeat_count INTEGER NOT NULL DEFAULT 0 CHECK (heartbeat_count >= 0),
+  last_note TEXT NULL,
+  config_seq INTEGER NOT NULL DEFAULT 0,
+  config_version TEXT NOT NULL DEFAULT '',
+  signature_validity INTEGER NOT NULL DEFAULT 0,
+  updated_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agent_presence_heartbeat ON agent_presence(last_heartbeat_utc DESC);
