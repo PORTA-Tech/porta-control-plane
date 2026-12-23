@@ -82,7 +82,11 @@ describe('D1 login route', () => {
     accessCodeMocks.consumeSignupCode.mockResolvedValue({ ok: true });
     accessCodeMocks.createAccessCode.mockResolvedValue({ code: '123456', expires_at_utc: '2099-01-01T00:00:00.000Z' });
     accessCodeMocks.listActiveAccessCodes.mockResolvedValue([]);
-    mocks.getAccount.mockResolvedValue(null);
+    mocks.getAccount.mockResolvedValue({
+      accountId: 'account-123', primaryEmail: user.user_id, displayName: 'Person',
+      emailVerified: true, status: 'active', authProvider: 'local',
+      createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z'
+    });
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
     mocks.upsertAccount.mockResolvedValue(undefined);
     mocks.findAuthSessionRecordByToken.mockResolvedValue(null);
