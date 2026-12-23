@@ -825,6 +825,8 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
     return json({ error: 'Route not yet migrated' }, 501);
   }
 
+  if (!account) return json({ error_code: 'SESSION_REQUIRED', message: 'This endpoint requires an account session.' }, 401);
+
   if (url.pathname === '/v1/me' && method === 'GET') {
     const memberships = await listMembershipsForAccount(db, account.accountId);
     const organizations = await Promise.all(memberships.map(async membership => ({
