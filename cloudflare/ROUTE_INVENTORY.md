@@ -69,7 +69,8 @@ Still unported or incomplete:
 
 - Full /v1 global operator authentication parity, including `x-operator-key` header mode, the complete route-policy table, and recent re-authentication semantics across all sensitive controllers. RBAC and a limited audit/security read slice are now ported; the remaining audit ledger/outbox dispatch, security events/policy, and policy-governance routes are incomplete.
 - Remaining agent routes: machine-summary read/ack routes, machine-summary operator read surfaces, runtime config metadata and heartbeat/telemetry read APIs, remaining history read APIs, narrative, digest delivery, and user context.
-- Remaining /v1 controllers: config, rollout, SLO, nodes, machines, actions, growth read APIs, digest, cohorts, experiments, adapter, audit, policy, security, RBAC, system health, and categories.
+- Remaining /v1 controllers: config, rollout, SLO, nodes, machines, actions, growth read APIs, digest, cohorts, experiments, adapter, policy, and system health. Audit, security, and RBAC have partial D1-backed route coverage; decision-trace writes, full ledger integrity, metrics producers, security-policy governance, and remaining endpoints still need parity work.
+- Full operator header-key authentication and the complete source route-policy table; the currently migrated operator endpoints enforce role checks locally and fail closed for unported paths.
 - Identity edge cases and complete admin user-management.
 - Growth active-day tracking and account activation processing.
 - Scheduled jobs, durable job state, and complete data import/cutover rehearsal.
