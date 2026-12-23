@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import worker from '../worker.js';
+import worker, { authorizeOperator } from '../worker.js';
 import type { D1Database, D1PreparedStatement } from './sentReports.js';
 
 function makeDb(html: string | null): D1Database {
@@ -13,6 +13,34 @@ function makeDb(html: string | null): D1Database {
 }
 
 describe('Cloudflare Worker entry point', () => {
+  it('does not let a shared operator key holder self-assign admin through a role header', async () => {
+    const request = new Request('https://staging.example/v1/policy/evaluate', {
+      method: 'POST',
+      headers: {
+        'x-operator-key': 'shared-secret',
+        'x-operator-id': 'legacy-operator',
+        'x-operator-role': 'admin'
+      }
+    });
+    const env = { DB: makeDb(null), PORTA_OPERATOR_KEY: 'shared-secret' };
+    await expect(authorizeOperator(request, env, ['admin'])).resolves.toBeNull();
+    await expect(authorizeOperator(request, env, ['operator'])).resolves.toBe('legacy-operator');
+  });
+
+  it('does not fall back to the shared key when an invalid bearer token is supplied', async () => {
+    const request = new Request('https://staging.example/v1/policy/evaluate', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer invalid-token',
+        'x-operator-key': 'shared-secret',
+        'x-operator-id': 'legacy-operator',
+        'x-operator-role': 'operator'
+      }
+    });
+    await expect(authorizeOperator(request, {
+      DB: makeDb(null), PORTA_OPERATOR_KEY: 'shared-secret'
+    }, ['operator'])).resolves.toBeNull();
+  });
   it('serves a no-store health response', async () => {
     const result = await worker.fetch(
       new Request('https://staging.example/health'),
