@@ -29,12 +29,15 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
   const requiredNumbers = ['focusEpisodeQuality','focusEpisodeSeconds','pressureLevel','pressureConfidence','modelConfidence'];
   if (!requiredNumbers.every(k => finite(p[k]))) return null;
   if (!Array.isArray(p.missingMajorChannels) || !p.missingMajorChannels.every(x => typeof x === 'string')) return null;
-  for (const k of ['deviceId','accountId','orgId','lastActivityUtc','userAgentHeartbeatUtc','userAgentStartupSource','userAgentStartupState','userAgentLastLaunchReason','ownershipWarning','captureFailureReason','lastError','focusEpisodeReasonCode','focusEpisodeReasonText','attentionSegmentReasonCode','attentionSegmentReasonText','breakPendingAction','breakPendingReasonCode','userAgentSessionConnectState','focusAppIdentity','focusAppLabel']) {
-    if (!optionalString(p[k])) return null;
+  const optionalStrings = ['deviceId','accountId','orgId','lastActivityUtc','userAgentHeartbeatUtc','userAgentStartupSource','userAgentStartupState','userAgentLastLaunchReason','ownershipWarning','captureFailureReason','lastError','focusEpisodeReasonCode','focusEpisodeReasonText','attentionSegmentReasonCode','attentionSegmentReasonText','breakPendingKind','breakPendingAction','breakPendingReasonCode','userAgentCaptureFailureCode','watchdogLaunchFailureCode','userAgentSelfTestState','userAgentSelfTestErrorCode','userAgentLogTail','windowsUpdateStatus','userAgentSessionConnectState','focusAppIdentity','focusAppLabel'];
+  if (!optionalStrings.every(k => optionalString(p[k]))) return null;
+  for (const k of ['userAgentHeartbeatAgeSeconds','lastAcceptedInputAgeSeconds','userAgentHeartbeatWriteFailureCount','signalQualityScore']) {
+    if (p[k] !== undefined && p[k] !== null && !finite(p[k])) return null;
   }
   const kind = typeof p.attentionSegmentKind === 'string' ? p.attentionSegmentKind.toLowerCase() : 'focus';
   const validKinds = ['focus','context_excursion','off_task_distraction','fragmentation_distraction','away'];
-  const state = typeof p.focusEpisodeState === 'string' ? p.focusEpisodeState.toLowerCase() : '';
+  const stateRaw = typeof p.focusEpisodeState === 'string' ? p.focusEpisodeState : p.continuityState;
+  const state = typeof stateRaw === 'string' ? stateRaw.trim().toLowerCase() : '';
   if (!['keep','pause','decay','reset'].includes(state)) return null;
   const breakValue = p.breakPendingKind ?? p.breakPendingAction;
   let breakKind: string | null = null;
@@ -45,17 +48,58 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
   const pressure = finite(p.pressureLevel) ? p.pressureLevel : (finite(p.overloadLikelihood) ? p.overloadLikelihood : null);
   const confidence = finite(p.pressureConfidence) ? p.pressureConfidence : (finite(p.modelConfidence) ? p.modelConfidence : null);
   if (quality === null || seconds === null || pressure === null || confidence === null) return null;
+  const normalizedOptional = (v: unknown, max?: number): string | null | undefined => {
+    if (v === undefined) return undefined;
+    if (v === null) return null;
+    if (typeof v !== 'string') return undefined;
+    const trimmed = v.trim();
+    return trimmed ? (max ? trimmed.slice(0,max) : trimmed) : null;
+  };
+  const normalizedBreak = (() => {
+    const v = p.breakPendingKind ?? p.breakPendingAction;
+    if (typeof v !== 'string') return null;
+    const lower = v.trim().toLowerCase();
+    return lower === 'short_break' || lower === 'stretch_break_suggestion' ? 'short_break'
+      : lower === 'long_break' || lower === 'break_suggestion' ? 'long_break' : null;
+  })();
   const canonical = {
     ...p,
-    deviceId: nonEmpty(p.deviceId) ? p.deviceId.trim() : undefined,
+    deviceId: normalizedOptional(p.deviceId) ?? undefined,
+    accountId: normalizedOptional(p.accountId) ?? undefined,
+    orgId: normalizedOptional(p.orgId) ?? undefined,
+    lastActivityUtc: normalizedOptional(p.lastActivityUtc) ?? undefined,
+    userAgentHeartbeatUtc: normalizedOptional(p.userAgentHeartbeatUtc) ?? undefined,
+    userAgentStartupSource: normalizedOptional(p.userAgentStartupSource) ?? undefined,
+    userAgentStartupState: normalizedOptional(p.userAgentStartupState) ?? undefined,
+    userAgentLastLaunchReason: normalizedOptional(p.userAgentLastLaunchReason) ?? undefined,
+    ownershipWarning: normalizedOptional(p.ownershipWarning) ?? undefined,
+    captureFailureReason: normalizedOptional(p.captureFailureReason) ?? undefined,
+    lastError: normalizedOptional(p.lastError) ?? undefined,
+    focusEpisodeReasonCode: normalizedOptional(p.focusEpisodeReasonCode) ?? undefined,
+    focusEpisodeReasonText: normalizedOptional(p.focusEpisodeReasonText) ?? undefined,
+    attentionSegmentReasonCode: normalizedOptional(p.attentionSegmentReasonCode) ?? undefined,
+    attentionSegmentReasonText: normalizedOptional(p.attentionSegmentReasonText) ?? undefined,
+    breakPendingKind: normalizedBreak ?? undefined,
+    breakPendingAction: normalizedOptional(p.breakPendingAction) ?? undefined,
+    breakPendingReasonCode: normalizedOptional(p.breakPendingReasonCode) ?? undefined,
+    userAgentCaptureFailureCode: normalizedOptional(p.userAgentCaptureFailureCode),
+    watchdogLaunchFailureCode: normalizedOptional(p.watchdogLaunchFailureCode),
+    userAgentSelfTestState: normalizedOptional(p.userAgentSelfTestState),
+    userAgentSelfTestErrorCode: normalizedOptional(p.userAgentSelfTestErrorCode),
+    userAgentLogTail: normalizedOptional(p.userAgentLogTail,8000),
+    windowsUpdateStatus: normalizedOptional(p.windowsUpdateStatus,2000),
+    userAgentSessionConnectState: normalizedOptional(p.userAgentSessionConnectState,64),
+    focusAppIdentity: normalizedOptional(p.focusAppIdentity,32),
+    focusAppLabel: normalizedOptional(p.focusAppLabel,40),
     machineId: (p.machineId as string).trim(), machineName: (p.machineName as string).trim(),
     userName: (p.userName as string).trim(), reportedAtUtc: (p.reportedAtUtc as string).trim(),
     focusEpisodeQuality: quality, focusEpisodeSeconds: seconds, focusEpisodeState: state,
     attentionSegmentKind: validKinds.includes(kind) ? kind : 'focus',
     attentionSegmentSeconds: finite(p.attentionSegmentSeconds) ? p.attentionSegmentSeconds : 0,
     distractionEpisodeActive: typeof p.distractionEpisodeActive === 'boolean' ? p.distractionEpisodeActive : ['off_task_distraction','fragmentation_distraction'].includes(kind),
-    distractionEpisodeSeconds: finite(p.distractionEpisodeSeconds) ? p.distractionEpisodeSeconds : 0,
+    distractionEpisodeSeconds: finite(p.distractionEpisodeSeconds) ? p.distractionEpisodeSeconds : (p.distractionEpisodeActive === true ? (finite(p.attentionSegmentSeconds) ? p.attentionSegmentSeconds : 0) : 0),
     pressureLevel: pressure, pressureConfidence: confidence,
+    overloadLikelihood: finite(p.overloadLikelihood) ? p.overloadLikelihood : pressure,
     breakPendingKind: breakKind, breakNeeded: p.breakNeeded === true || breakKind !== null,
     taskContinuityScore: quality, taskContinuitySeconds: seconds,
     continuityState: state, overloadLikelihood: pressure
