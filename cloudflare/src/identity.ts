@@ -4,6 +4,7 @@ import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountI
 import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOrganization, upsertDeviceProfile } from './devices.js';
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
+import { resolveAssignedRoleForUserOnD1 } from './rbacStore.js';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -54,6 +55,7 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
     return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
   }
   const { user, account } = context;
+  const effectiveRole = await resolveAssignedRoleForUserOnD1(db, user.user_id, user.role);
   const selfServiceRoutes = [
     ['GET', '/v1/me'],
     ['PATCH', '/v1/me/profile'],
@@ -65,15 +67,15 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
     method === allowedMethod && url.pathname === path
   ) || selfDeviceAction;
   const selfServiceRoles = new Set(['viewer', 'developer', 'operator', 'admin', 'auditor']);
-  if (isSelfService && !selfServiceRoles.has(user.role)) {
+  if (isSelfService && !selfServiceRoles.has(effectiveRole)) {
     return json({
-      error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: user.role,
+      error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole,
       message: 'You do not have permission to execute this action.'
     }, 403);
   }
 
   if (url.pathname.startsWith('/v1/admin/')) {
-    if (user.role !== 'admin') return json({ error_code: 'RBAC_DENIED', message: 'Admin role required.' }, 403);
+    if (effectiveRole !== 'admin') return json({ error_code: 'RBAC_DENIED', message: 'Admin role required.' }, 403);
 
     if (url.pathname === '/v1/admin/accounts/primary-email' && method === 'PATCH') {
       let payload: Record<string, unknown> = {};
