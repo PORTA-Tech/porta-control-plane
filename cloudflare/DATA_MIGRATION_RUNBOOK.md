@@ -43,7 +43,7 @@ node cloudflare/scripts/import-d1.mjs --snapshot ./migration-export --database r
 Review the generated SQL under migration-export/d1-import/. Only after confirming the target is the intended empty staging database, apply with:
 
 ~~~bash
-node cloudflare/scripts/import-d1.mjs --snapshot ./migration-export --database reporta-control-plane-staging --apply
+node cloudflare/scripts/import-d1.mjs --snapshot ./migration-export --database reporta-control-plane-staging --apply --confirm-staging
 ~~~
 
 The importer batches statements below conservative size/count limits and invokes Wrangler against remote D1 only when --apply is supplied. It validates each JSONL row count against the export manifest. If a batch fails, stop and inspect the target before retrying; do not blindly replay a partially completed import.
