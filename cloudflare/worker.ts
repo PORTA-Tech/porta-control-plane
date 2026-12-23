@@ -484,7 +484,7 @@ export default {
         });
       }
       try {
-        const state = await getPolicyEngineStateOnD1(env.DB, decodeURIComponent(policyStateMatch[1]!), decodeURIComponent(policyStateMatch[2]!));
+        const state = await getPolicyEngineStateOnD1(env.DB, decodeURIComponent(policyStateMatch[4]!), decodeURIComponent(policyStateMatch[5]!));
         return response(JSON.stringify(state ?? { error: 'not_found' }), state ? 200 : 404, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
