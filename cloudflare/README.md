@@ -6,7 +6,7 @@ This branch is a staging area. The production `main` branch and the existing Ren
 
 The existing service is an Express/Node application with 25 mounted route/controller groups, PostgreSQL persistence, file-backed runtime/audit state, and two recurring background workers.
 
-The current PostgreSQL schema defines 20 tables and 39 indexes in `src/store/fleetPersistence.ts`. The tables cover accounts, organizations, memberships, devices and device credentials, consent, machine summaries/actions, authentication users/sessions, growth events, activity days, digest logs/statistics, user history, message rotation, uptime samples, app-category labels, and sent reports.
+The current PostgreSQL schema defines 20 tables and 39 indexes in `src/store/fleetPersistence.ts`. The tables cover accounts, organizations, memberships, devices and device credentials, consent, machine summaries/actions, authentication users/sessions, growth events, activity days, digest logs/statistics, user history, message rotation, uptime samples, app-category labels, sent reports, scoped RBAC assignments, operator audit/outbox records, config and rollout state, validation reports, and adapter runtime controls.
 
 A schema inventory comparison against the current PostgreSQL DDL confirms that all 20 PostgreSQL table names and their declared columns are represented in `0001_initial_schema.sql`; all 33 named PostgreSQL indexes are also present (D1 has additional staging-specific tables and indexes). This structural comparison now runs in the Cloudflare migration workflow whenever either schema changes. It is not proof of data migration, exact constraint/transaction parity, or runtime behavior.
 
