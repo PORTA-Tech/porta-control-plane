@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -37,6 +37,19 @@ async function accountForUser(db: D1Database, userId: string): Promise<{ user: N
   await upsertAccount(db, account);
   await ensureAuthAccountIdentity(db, user, account);
   return { user, account };
+}
+
+async function recordOperatorAccessDenial(
+  db: D1Database, actorId: string, role: string, action: string, reason: 'role_denied' | 'reauth_required'
+): Promise<void> {
+  try {
+    await Promise.all([
+      incrementAuditMetricOnD1(db, 'audit_access_denied_total', 1, { reason }),
+      appendOperatorAuditEventOnD1(db, actorId, 'security.access_denied', action, {
+        user_id: actorId, role, attempted_action: action, reason_code: reason, result: 'DENIED'
+      })
+    ]);
+  } catch { /* audit failure must not turn a denial into an authorization success */ }
 }
 
 function parseBearer(request: Request): string | null {
@@ -73,9 +86,9 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     return json(await readSensitivePolicyOnD1(db));
   }
   if (url.pathname === '/v1/security/sensitive-policy/update' && method === 'POST') {
-    if (effectiveRole !== 'admin') return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
-    if (!requiresRecentReauth()) return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
-      message: 'Re-authentication is required for this sensitive action.' }, 403);
+    if (effectiveRole !== 'admin') { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rbac.assign', 'role_denied'); return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403); }
+    if (!requiresRecentReauth()) { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'security.sensitive_policy.update', 'reauth_required'); return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
+      message: 'Re-authentication is required for this sensitive action.' }, 403); }
     let payload: Record<string, unknown> = {};
     try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
     catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
@@ -143,9 +156,9 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       return json(await listRbacAssignmentsOnD1(db, includeExpired));
     }
     if (url.pathname === '/v1/rbac/assign' && method === 'POST') {
-      if (effectiveRole !== 'admin') return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
-      if (!requiresRecentReauth()) return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
-        message: 'Re-authentication is required for this sensitive action.' }, 403);
+      if (effectiveRole !== 'admin') { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rbac.revoke', 'role_denied'); return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403); }
+      if (!requiresRecentReauth()) { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rbac.assign', 'reauth_required'); return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
+        message: 'Re-authentication is required for this sensitive action.' }, 403); }
       let payload: Record<string, unknown> = {};
       try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
       catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
@@ -169,9 +182,9 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       return json({ ok: true, assignment });
     }
     if (url.pathname === '/v1/rbac/revoke' && method === 'POST') {
-      if (effectiveRole !== 'admin') return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
-      if (!requiresRecentReauth()) return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
-        message: 'Re-authentication is required for this sensitive action.' }, 403);
+      if (effectiveRole !== 'admin') { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'security.sensitive_policy.update', 'role_denied'); return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403); }
+      if (!requiresRecentReauth()) { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rbac.revoke', 'reauth_required'); return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
+        message: 'Re-authentication is required for this sensitive action.' }, 403); }
       let payload: Record<string, unknown> = {};
       try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
       catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
