@@ -69,6 +69,8 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/reauth`, `PATCH /api/auth/profile`, `POST /api/auth/change-password`, `POST /api/auth/forgot-password/reset`, and `GET /api/auth/access-help`, plus `GET /api/auth/users`
 - Admin-only `POST /api/auth/admin/signup-code`, `POST /api/auth/admin/password-reset-code`, and `GET /api/auth/admin/codes`
 - `/v1/me`, `/v1/me/profile`, `/v1/me/organizations`, `/v1/me/devices`, self-service device revoke/unlink, and admin account/device/organization identity reads and device actions
+- D1-backed operator reads for `/v1/nodes/snapshot`, machine summary/detail/actions, recent actions, uptime, daily stats, and digest logs
+- Operator API authentication supports bearer sessions and the existing `x-operator-id` / `x-operator-role` / `x-operator-key` header mode. Configure `PORTA_OPERATOR_KEY` as a Cloudflare secret for staging; the centralized route policy denies unknown routes and enforces role and recent-reauth rules.
 
 Unported endpoints fail closed with HTTP 501. This list is a partial migration, not route parity with Express. Account workspace/legal-consent creation and broader RBAC/admin user-management routes remain incomplete.
 
