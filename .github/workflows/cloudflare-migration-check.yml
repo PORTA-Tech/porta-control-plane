@@ -1,0 +1,35 @@
+name: Cloudflare migration checks
+
+on:
+  push:
+    branches: [cloudflare-migration]
+    paths:
+      - "cloudflare/**"
+      - "src/store/authUserStore.ts"
+      - "package.json"
+      - "tsconfig.json"
+      - ".github/workflows/cloudflare-migration-check.yml"
+  pull_request:
+    paths:
+      - "cloudflare/**"
+      - "src/store/authUserStore.ts"
+      - "package.json"
+      - "tsconfig.json"
+      - ".github/workflows/cloudflare-migration-check.yml"
+
+jobs:
+  migration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --include=dev --package-lock=false
+      - run: npx vitest run cloudflare/src --pool=threads --poolOptions.threads.singleThread
+      - run: npx tsc -p cloudflare/tsconfig.json --noEmit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: python cloudflare/scripts/validate-migration.py
