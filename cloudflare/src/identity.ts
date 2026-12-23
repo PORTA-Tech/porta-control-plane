@@ -130,6 +130,7 @@ const workerRoutePolicies: Array<{ method: string; path: RegExp; roles: WorkerOp
   { method:'GET',path:/^\/v1\/config\/(integrity-active|diff-preview)$/,roles:['viewer','operator','admin'] },
   { method:'GET',path:/^\/v1\/rollout\/(state|dry-run|evaluate|validation-gates|evidence-pack)$/,roles:['viewer','operator','admin'] },
   { method:'POST',path:/^\/v1\/rollout\/validation-gates$/,roles:['operator','admin'] },
+  { method:'GET',path:/^\/v1\/rollout\/transitions$/,roles:['viewer','operator','admin'] },
   { method:'POST',path:/^\/v1\/rollout\/(promote|halt|rollback)$/,roles:['operator'],requiresRecentReauth:true },
   { method:'POST',path:/^\/v1\/slo\/evaluate$/,roles:['operator'] },
   { method:'GET',path:/^\/v1\/nodes\/snapshot$/,roles:['viewer','operator','admin'] },
