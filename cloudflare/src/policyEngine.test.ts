@@ -64,6 +64,10 @@ function canonicalize(value: unknown): string {
 }
 const signingPair = generateKeyPairSync('ed25519');
 const signingKeyForVerification = signingPair.publicKey;
+function originalDeterministicUuid(seed: string): string {
+  const hex = createHash('sha256').update(seed).digest('hex').slice(0, 32);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
 function signingKey() {
   return signingPair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
 }
@@ -85,6 +89,9 @@ describe('Cloudflare D1 policy engine', () => {
     });
     expect(result.signed_commands[0]?.signature.signature).not.toBe('');
     const command = result.signed_commands[0]!;
+    expect(command.command_id).toBe(originalDeterministicUuid(
+      `018f9b74-ff6a-7b10-baa1-6f4e77a2d901:prod/payments-api:1:2026-12-23T10:00:00.000Z`
+    ));
     const { signature: _signature, signature_input_hash, ...signedPayload } = command;
     const expectedHash = createHash('sha256').update(canonicalize(signedPayload)).digest('hex');
     expect(signature_input_hash).toBe(expectedHash);
@@ -112,6 +119,17 @@ describe('Cloudflare D1 policy engine', () => {
     await expect(evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), '')).rejects.toThrow('private key is not configured');
     expect(commands).toHaveLength(0);
     expect(getState()).toBeNull();
+  });
+
+  it('fails closed when persisted runtime state has an invalid structure', async () => {
+    const { db, commands, getState } = database({
+      services: null, policies: {}, intervention_timestamps: [], scale_events: {}, traffic_shift_events: {}
+    });
+    await expect(evaluatePolicyEngineOnD1(
+      db, cpuRequest('2026-12-23T10:00:00.000Z'), signingKey()
+    )).rejects.toThrow();
+    expect(commands).toHaveLength(0);
+    expect(JSON.parse(String(getState()))).toMatchObject({ services: null });
   });
 
   it('rejects a concurrent evaluation while another evaluation owns the durable lock', async () => {
