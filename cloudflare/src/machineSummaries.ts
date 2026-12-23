@@ -55,13 +55,6 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
     const trimmed = v.trim();
     return trimmed ? (max ? trimmed.slice(0,max) : trimmed) : null;
   };
-  const normalizedBreak = (() => {
-    const v = p.breakPendingKind ?? p.breakPendingAction;
-    if (typeof v !== 'string') return null;
-    const lower = v.trim().toLowerCase();
-    return lower === 'short_break' || lower === 'stretch_break_suggestion' ? 'short_break'
-      : lower === 'long_break' || lower === 'break_suggestion' ? 'long_break' : null;
-  })();
   const canonical = {
     ...p,
     deviceId: normalizedOptional(p.deviceId) ?? undefined,
@@ -79,7 +72,6 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
     focusEpisodeReasonText: normalizedOptional(p.focusEpisodeReasonText) ?? undefined,
     attentionSegmentReasonCode: normalizedOptional(p.attentionSegmentReasonCode) ?? undefined,
     attentionSegmentReasonText: normalizedOptional(p.attentionSegmentReasonText) ?? undefined,
-    breakPendingKind: normalizedBreak ?? undefined,
     breakPendingAction: normalizedOptional(p.breakPendingAction) ?? undefined,
     breakPendingReasonCode: normalizedOptional(p.breakPendingReasonCode) ?? undefined,
     userAgentCaptureFailureCode: normalizedOptional(p.userAgentCaptureFailureCode),
@@ -101,8 +93,9 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
     pressureLevel: pressure, pressureConfidence: confidence,
     overloadLikelihood: finite(p.overloadLikelihood) ? p.overloadLikelihood : pressure,
     breakPendingKind: breakKind, breakNeeded: p.breakNeeded === true || breakKind !== null,
-    taskContinuityScore: quality, taskContinuitySeconds: seconds,
-    continuityState: state, overloadLikelihood: pressure
+    taskContinuityScore: finite(p.taskContinuityScore) ? p.taskContinuityScore : quality,
+    taskContinuitySeconds: finite(p.taskContinuitySeconds) ? p.taskContinuitySeconds : seconds,
+    continuityState: typeof p.continuityState === 'string' && ['keep','pause','decay','reset'].includes(p.continuityState.trim().toLowerCase()) ? p.continuityState.trim().toLowerCase() : state
   };
   return canonical as unknown as MachineSummary;
 }
