@@ -118,3 +118,12 @@ Remaining identity work includes full account-auth lifecycle routes (registratio
 ### Automated validation setup
 
 A branch-specific GitHub Actions workflow now runs the Cloudflare Vitest suite, TypeScript checking, and SQLite execution of the D1 schema migration. This workflow is a validation gate; no successful run is claimed until GitHub reports it green. The Worker is still a migration scaffold, not a complete replacement for the existing Express control plane.
+
+
+### Reporta report API port (partial)
+
+The Worker now routes `/api/reports/*` through a Cloudflare-compatible handler for sender identity lookup, preview rendering, report sending, and owner-scoped deletion. It reuses the existing report HTML renderer and carrier-email template, writes the frozen page before attempting delivery, claims the report ID before sending to preserve idempotency, and calls Resend and Anthropic over HTTPS using Worker secrets.
+
+Staging bindings in `wrangler.jsonc` point report links at the staging Worker hostname. Configure `RESEND_API_KEY` and `ANTHROPIC_API_KEY` as Worker secrets only when ready to test delivery; do not use production keys for an unverified staging deployment. The public report page reads only rows with `send_state='sent'`.
+
+This port still needs parity tests against the existing Express report-controller tests, including sender-invalid reason codes, HTML output snapshots, Resend rejection/crash behaviour, and deletion semantics. Do not send real client reports through staging until those checks pass.
