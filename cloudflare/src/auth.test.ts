@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   revokeAuthSessionRecord: vi.fn(),
   updateAuthSessionRecord: vi.fn(),
   findAuthUserRecordByUserId: vi.fn(),
+  createAuthUserRecord: vi.fn(),
   verifyAuthUserPasswordOnD1: vi.fn(),
   updateAuthUserRecord: vi.fn(),
   updateAuthUserPasswordRecord: vi.fn(),
@@ -15,6 +16,13 @@ const mocks = vi.hoisted(() => ({
   upsertAccount: vi.fn()
 }));
 
+const accessCodeMocks = vi.hoisted(() => ({
+  consumePasswordResetCode: vi.fn(),
+  consumeSignupCode: vi.fn(),
+  createAccessCode: vi.fn(),
+  listActiveAccessCodes: vi.fn()
+}));
+vi.mock('./authAccessCodes.js', () => accessCodeMocks);
 vi.mock('./authSessions.js', () => ({
   createAuthSessionRecord: mocks.createAuthSessionRecord,
   findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken,
@@ -24,6 +32,7 @@ vi.mock('./authSessions.js', () => ({
 }));
 vi.mock('./authUsers.js', () => ({
   findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
+  createAuthUserRecord: mocks.createAuthUserRecord,
   verifyAuthUserPasswordOnD1: mocks.verifyAuthUserPasswordOnD1,
   updateAuthUserRecord: mocks.updateAuthUserRecord,
   updateAuthUserPasswordRecord: mocks.updateAuthUserPasswordRecord
@@ -65,9 +74,14 @@ describe('D1 login route', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
+    mocks.createAuthUserRecord.mockResolvedValue(user);
     mocks.verifyAuthUserPasswordOnD1.mockResolvedValue(user);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
     mocks.updateAuthUserPasswordRecord.mockResolvedValue(true);
+    accessCodeMocks.consumePasswordResetCode.mockResolvedValue({ ok: true });
+    accessCodeMocks.consumeSignupCode.mockResolvedValue({ ok: true });
+    accessCodeMocks.createAccessCode.mockResolvedValue({ code: '123456', expires_at_utc: '2099-01-01T00:00:00.000Z' });
+    accessCodeMocks.listActiveAccessCodes.mockResolvedValue([]);
     mocks.getAccount.mockResolvedValue(null);
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
     mocks.upsertAccount.mockResolvedValue(undefined);
@@ -243,6 +257,68 @@ describe('D1 login route', () => {
     expect(mocks.updateAuthUserPasswordRecord).toHaveBeenCalledWith(
       db, user.user_id, 'new-scrypt-hash', 'scrypt-v1'
     );
+  });
+
+  it('registers a user with a compatible scrypt hash and creates an account profile', async () => {
+    mocks.findAuthUserRecordByUserId.mockResolvedValue(null);
+    mocks.createAuthUserRecord.mockResolvedValue({ ...user, user_id: 'new@example.com', display_name: 'New User' });
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: 'new@example.com', display_name: 'New User', password: 'StrongPass123' })
+    }), { DB: db });
+    expect(response?.status).toBe(201);
+    await expect(response?.json()).resolves.toMatchObject({
+      ok: true, user: { user_id: 'new@example.com', display_name: 'New User' }
+    });
+    expect(mocks.createAuthUserRecord).toHaveBeenCalledWith(db, expect.objectContaining({
+      user_id: 'new@example.com', password_hash: 'new-scrypt-hash',
+      password_algo: 'scrypt-v1', role: 'developer', source: 'custom'
+    }));
+    expect(mocks.upsertAccount).toHaveBeenCalledWith(db, expect.objectContaining({
+      primaryEmail: 'new@example.com', displayName: 'New User', status: 'active'
+    }));
+  });
+
+  it('requires and consumes a signup code when configured', async () => {
+    mocks.findAuthUserRecordByUserId.mockResolvedValue(null);
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/register', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: 'new@example.com', password: 'StrongPass123', signup_code: '123456' })
+    }), { DB: db, AUTH_REQUIRE_SIGNUP_CODE: 'true' });
+    expect(response?.status).toBe(201);
+    expect(accessCodeMocks.consumeSignupCode).toHaveBeenCalledWith(db, '123456');
+  });
+
+  it('resets a password only with a valid user-bound reset code', async () => {
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/forgot-password/reset', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: user.user_id, reset_code: '123456', new_password: 'NewPassword123' })
+    }), { DB: db });
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toEqual({ ok: true });
+    expect(accessCodeMocks.consumePasswordResetCode).toHaveBeenCalledWith(db, {
+      code: '123456', userId: user.user_id
+    });
+    expect(mocks.updateAuthUserPasswordRecord).toHaveBeenCalledWith(db, user.user_id, 'new-scrypt-hash', 'scrypt-v1');
+  });
+
+  it('restricts access-code administration to admin sessions', async () => {
+    mocks.findAuthSessionRecordByToken.mockResolvedValue({
+      session_id: 'admin-session', account_id: 'account-admin', user_id: 'admin@example.com',
+      role: 'admin', display_name: 'Admin', session_type: 'access',
+      refresh_family_id: null, issued_at_utc: '2026-12-23T08:00:00.000Z',
+      expires_at_utc: '2099-01-01T00:00:00.000Z', reauth_expires_at_utc: '2099-01-01T00:00:00.000Z',
+      created_at_utc: '2026-12-23T08:00:00.000Z', updated_at_utc: '2026-12-23T08:00:00.000Z'
+    });
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/admin/signup-code', {
+      method: 'POST', headers: { Authorization: 'Bearer admin-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ttl_minutes: 20 })
+    }), { DB: db });
+    expect(response?.status).toBe(201);
+    await expect(response?.json()).resolves.toMatchObject({ ok: true, code: '123456' });
+    expect(accessCodeMocks.createAccessCode).toHaveBeenCalledWith(db, expect.objectContaining({
+      type: 'signup', createdBy: 'admin@example.com', ttlMinutes: 20
+    }));
   });
 
 });
