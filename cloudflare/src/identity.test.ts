@@ -445,13 +445,15 @@ describe('D1 identity self-service routes', () => {
 
   it('serves D1 audit events only to effective admins', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
-    mocks.listOperatorAuditEventsOnD1.mockResolvedValue([{
-      eventId: 'event-1', actorId: user.user_id, action: 'rbac.assign',
-      target: 'rbac.assignment', occurredAtUtc: '2026-12-23T08:00:00.000Z'
-    }]);
+    mocks.listOperatorAuditEventsOnD1.mockResolvedValue([
+      { eventId: 'event-2', actorId: user.user_id, action: 'rollout.transition', target: 'rollout', occurredAtUtc: '2026-12-23T08:01:00.000Z' },
+      { eventId: 'event-1', actorId: user.user_id, action: 'rbac.assign', target: 'rbac.assignment', occurredAtUtc: '2026-12-23T08:00:00.000Z' }
+    ]);
     const response = await handleIdentity(request('/v1/audit/rollout-events?limit=25'), db);
     expect(response?.status).toBe(200);
-    await expect(response?.json()).resolves.toMatchObject([{ eventId: 'event-1', action: 'rbac.assign' }]);
+    await expect(response?.json()).resolves.toMatchObject([
+      { eventId: 'event-1', action: 'rbac.assign' }, { eventId: 'event-2', action: 'rollout.transition' }
+    ]);
     expect(mocks.listOperatorAuditEventsOnD1).toHaveBeenCalledWith(db, 25);
   });
 
