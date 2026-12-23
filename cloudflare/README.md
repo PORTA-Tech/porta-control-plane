@@ -59,6 +59,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/device/link-account`
 - `POST /api/device/unlink-account`
 - `POST /api/device/issue-credential`
+- `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
 - `POST /api/agent/machine-summary` for validated machine inventory and D1 summary upsert (partial port: account activation/growth and uptime sampling remain outstanding)
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
 - `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/reauth`, `PATCH /api/auth/profile`, `POST /api/auth/change-password`, `POST /api/auth/forgot-password/reset`, and `GET /api/auth/access-help`, plus `GET /api/auth/users`
@@ -139,3 +140,8 @@ The report handler includes the four user-facing report operations (sender, summ
 The Worker now accepts `POST /api/agent/machine-summary`. It validates the required machine/runtime fields, normalizes canonical focus-episode fields and their legacy continuity aliases, and upserts the complete normalized report into `machine_summaries.payload_json`. Reports without a valid device credential remain visible as anonymous inventory; supplied account and organization IDs are discarded. A valid credential only authenticates its own device ID. The D1 device profile is refreshed without allowing an anonymous report to link a device to an account.
 
 This is not yet full parity with the Express route. Uptime sampling, machine-install and active-day growth events, account activation, the machine-summary read/ack endpoints, and parity coverage for all optional DTO fields still need to be ported. CI tests cover the validator/normalizer; passing CI is not evidence of full endpoint parity.
+
+
+### Agent heartbeat and telemetry (partial)
+
+The Worker now exposes `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` with the existing agent-ID validation, timestamp normalization, heartbeat counter, telemetry casing compatibility, and response fields. The source service held presence in a process-local Map; the Worker port currently does the same per isolate. Cloudflare may route requests to different isolates, so this is not a reliable fleet-wide presence view. Durable shared presence and config metadata must be implemented before the Operations Console relies on these endpoints.
