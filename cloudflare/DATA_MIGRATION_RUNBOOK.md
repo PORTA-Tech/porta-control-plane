@@ -1,0 +1,69 @@
+# Reporta data migration runbook
+
+This runbook covers offline preparation of a PostgreSQL/filesystem snapshot and a controlled import into an already-migrated staging D1 database. It does not perform production cutover.
+
+## Safety rules
+
+- Export files contain account data, password hashes, session-token hashes, device identifiers, recipient email addresses, and frozen client report pages. Keep the snapshot on encrypted local storage and restrict access.
+- Never commit an export, generated SQL, .env file, database URL, Resend/Anthropic key, or signing key to Git.
+- signer-private.pem is intentionally excluded. Configure the Cloudflare signing key as a Worker secret separately; never migrate it as a file.
+- Run the importer only against a fresh staging D1 database after applying every migration. It uses plain INSERT statements and intentionally fails on duplicate primary keys rather than overwriting data.
+- Do not run against production or switch desktop API URLs/DNS as part of this procedure.
+
+## 1. Export PostgreSQL and filesystem audit files
+
+Run locally from the repository root. Supply the database URL through your shell environment or secret manager; do not paste it into chat or a command committed to Git.
+
+~~~bash
+PORTA_CONTROL_PLANE_DATABASE_URL="$PORTA_CONTROL_PLANE_DATABASE_URL" node cloudflare/scripts/export-postgres.mjs --out ./migration-export
+~~~
+
+The exporter opens a read-only repeatable-read transaction, reads the allowlisted PostgreSQL tables in bounded cursor batches, and writes one JSONL file per table plus a manifest containing row counts, column names, primary keys, and SHA-256 checksums. It also copies the four known .data audit/observability files when present. Missing tables/files are recorded explicitly. The private signer key is never copied.
+
+The export is a point-in-time snapshot of PostgreSQL. Quiesce writes or use a final delta/re-export immediately before cutover; do not treat an early snapshot as current production data.
+
+## 2. Verify the local snapshot
+
+~~~bash
+node cloudflare/scripts/verify-export.mjs --snapshot ./migration-export
+~~~
+
+This recomputes every JSONL and copied-file checksum and row count, then writes reconcile-d1-counts.sql. A successful local check proves the export files match their manifest; it does not prove that D1 has been imported correctly.
+
+## 3. Prepare and apply the D1 import
+
+First apply the complete migration set to the staging D1 database using Wrangler. Confirm that cloudflare/wrangler.jsonc has a real staging D1 database ID (not the repository placeholder).
+
+Dry-run mode is the default:
+
+~~~bash
+node cloudflare/scripts/import-d1.mjs --snapshot ./migration-export --database reporta-control-plane-staging
+~~~
+
+Review the generated SQL under migration-export/d1-import/. Only after confirming the target is the intended empty staging database, apply with:
+
+~~~bash
+node cloudflare/scripts/import-d1.mjs --snapshot ./migration-export --database reporta-control-plane-staging --apply
+~~~
+
+The importer batches statements below conservative size/count limits and invokes Wrangler against remote D1 only when --apply is supplied. It validates each JSONL row count against the export manifest. If a batch fails, stop and inspect the target before retrying; do not blindly replay a partially completed import.
+
+## 4. Reconcile target counts
+
+Run the generated migration-export/reconcile-d1-counts.sql against the same staging database:
+
+~~~bash
+npx wrangler d1 execute reporta-control-plane-staging --remote --file ./migration-export/reconcile-d1-counts.sql
+~~~
+
+Compare every returned table count with manifest.json. A count match is necessary but not sufficient: the staging rehearsal must also verify key samples, account/device relationships, auth behavior, digest deduplication, report idempotency, and byte-for-byte equality of each sent_reports.page_html and page_token value. Never expose report contents or credentials in logs.
+
+## 5. Remaining work / explicit limitations
+
+- The four copied filesystem files are preserved in the snapshot but are not yet imported into D1. Their record formats need explicit mapping to the D1 decision-trace, command, alert, and observability tables, with signature verification and replay checks. Private signing keys remain outside the data migration.
+- This exporter covers the PostgreSQL tables declared by the current fleet persistence layer. It does not export process-memory-only state, machine-local SQLite data, or arbitrary files outside the four audited .data paths.
+- Count SQL is generated automatically; exact row/key and frozen-report content reconciliation plus automated D1 result parsing still need to be added.
+- The scripts have not been run against a real production database or a provisioned Cloudflare D1 staging database in this repository workflow.
+- Desktop integration, staging Worker smoke tests, scheduled-job rehearsal, final delta sync, rollback rehearsal, and controlled cutover remain release gates.
+
+Keep Render and its PostgreSQL database intact until every release gate passes and cutover is explicitly approved.
