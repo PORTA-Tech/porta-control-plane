@@ -18,6 +18,8 @@ import { handleDailyDigest, runDailyDigestFallbackOnD1 } from './src/dailyDigest
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
+  CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED?: string;
+  ROLLOUT_MIN_SAMPLE_MACHINES?: string;
   DB: D1Database;
   RESEND_API_KEY?: string;
   ANTHROPIC_API_KEY?: string;
