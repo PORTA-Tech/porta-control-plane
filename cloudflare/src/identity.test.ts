@@ -29,6 +29,7 @@ const mocks = vi.hoisted(() => ({
   listJoinedMachineSummariesOnD1: vi.fn(), getJoinedMachineSummaryOnD1: vi.fn(),
   listJoinedMachineActionEventsForMachineOnD1: vi.fn(), listRecentJoinedMachineActionEventsOnD1: vi.fn(),
   listUptimeSamplesOnD1: vi.fn(), listDailyStatsForAccountOnD1: vi.fn(), listDigestLogEntriesOnD1: vi.fn(),
+  readGrowthSummary: vi.fn(), readGrowthSeries: vi.fn(), readGrowthCohorts: vi.fn(), readGrowthUserJourney: vi.fn(),
   listSecurityRolesOnD1: vi.fn(), readSecurityPermissionsMatrixOnD1: vi.fn(), readPermissionsForRoleOnD1: vi.fn()
 }));
 
@@ -94,6 +95,7 @@ vi.mock('./fleetReadModels.js', () => ({ listJoinedMachineSummariesOnD1: mocks.l
 vi.mock('./machineUptime.js', () => ({ listUptimeSamplesOnD1: mocks.listUptimeSamplesOnD1 }));
 vi.mock('./dailyStats.js', () => ({ listDailyStatsForAccountOnD1: mocks.listDailyStatsForAccountOnD1 }));
 vi.mock('./digestLogs.js', () => ({ listDigestLogEntriesOnD1: mocks.listDigestLogEntriesOnD1 }));
+vi.mock('./growthReadService.js', () => ({ readGrowthSummary: mocks.readGrowthSummary, readGrowthSeries: mocks.readGrowthSeries, readGrowthCohorts: mocks.readGrowthCohorts, readGrowthUserJourney: mocks.readGrowthUserJourney }));
 vi.mock('./securityPermissions.js', () => ({
   listSecurityRolesOnD1: mocks.listSecurityRolesOnD1,
   readSecurityPermissionsMatrixOnD1: mocks.readSecurityPermissionsMatrixOnD1,
@@ -167,6 +169,10 @@ describe('D1 identity self-service routes', () => {
     mocks.listUptimeSamplesOnD1.mockResolvedValue([]);
     mocks.listDailyStatsForAccountOnD1.mockResolvedValue([]);
     mocks.listDigestLogEntriesOnD1.mockResolvedValue([]);
+    mocks.readGrowthSummary.mockResolvedValue({ timezone: 'UTC', generatedAtUtc: '2026-12-23T08:00:00.000Z', windowStartUtc: '2026-11-24T00:00:00.000Z', windowEndUtc: '2026-12-23T08:00:00.000Z', totalRegisteredUsers: 2, newRegisteredUsers: 1, activatedUsers: 1, activationRatePct: 100, retentionRateD1Pct: null, retentionRateD7Pct: null, retentionRateD30Pct: null, churnRateD1Pct: null, churnRateD7Pct: null, churnRateD30Pct: null, totalInstalls: 3, reportingMachines48h: 2, linkedMachines: 1, unlinkedMachines: 2, installToRegistrationRatePct: 33.3 });
+    mocks.readGrowthSeries.mockResolvedValue({ metric: 'registrations', interval: 'day', timezone: 'UTC', points: [{ bucketStartUtc: '2026-12-23T00:00:00.000Z', bucketEndUtc: '2026-12-24T00:00:00.000Z', value: 1 }] });
+    mocks.readGrowthCohorts.mockResolvedValue({ timezone: 'UTC', rows: [{ cohortDate: '2026-12-01', registeredUsers: 1, activatedUsers: 1, windows: [] }] });
+    mocks.readGrowthUserJourney.mockResolvedValue({ accountId: 'account-1', userId: 'person@example.com', source: 'custom', registrationAtUtc: '2026-12-01T00:00:00.000Z', activationAtUtc: null, events: [], activeDays: [] });
     mocks.listSecurityRolesOnD1.mockReturnValue([{ role: 'viewer' }]);
     mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({ rows: [] });
     mocks.readPermissionsForRoleOnD1.mockReturnValue(['read']);
@@ -208,6 +214,34 @@ describe('D1 identity self-service routes', () => {
     const detail = await handleIdentity(request('/v1/machines/machine-1'), db);
     expect(detail?.status).toBe(200);
     expect(mocks.getJoinedMachineSummaryOnD1).toHaveBeenCalledWith(db, 'machine-1');
+  });
+
+  it('serves D1 growth summary, series, cohorts and user journey routes', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    const summary = await handleIdentity(request('/v1/growth/summary?window_days=14'), db);
+    expect(summary?.status).toBe(200);
+    expect(mocks.readGrowthSummary).toHaveBeenCalledWith(db, 14);
+    await expect(summary?.json()).resolves.toMatchObject({ total_registered_users: 2, total_installs: 3 });
+    const series = await handleIdentity(request('/v1/growth/series?metric=registrations&interval=day'), db);
+    expect(series?.status).toBe(200);
+    expect(mocks.readGrowthSeries).toHaveBeenCalledWith(db, expect.objectContaining({ metric: 'registrations', interval: 'day' }));
+    const cohorts = await handleIdentity(request('/v1/growth/cohorts?limit=10'), db);
+    expect(cohorts?.status).toBe(200);
+    expect(mocks.readGrowthCohorts).toHaveBeenCalledWith(db, { limit: 10 });
+    const journey = await handleIdentity(request('/v1/growth/users/account-1/journey'), db);
+    expect(journey?.status).toBe(200);
+    expect(mocks.readGrowthUserJourney).toHaveBeenCalledWith(db, 'account-1');
+  });
+
+  it('validates growth query parameters before reading D1', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    const badSummary = await handleIdentity(request('/v1/growth/summary?window_days=0'), db);
+    expect(badSummary?.status).toBe(400);
+    const badSeries = await handleIdentity(request('/v1/growth/series?metric=unknown'), db);
+    expect(badSeries?.status).toBe(400);
+    const badCohorts = await handleIdentity(request('/v1/growth/cohorts?from=not-a-date'), db);
+    expect(badCohorts?.status).toBe(400);
+    expect(mocks.readGrowthSummary).not.toHaveBeenCalled();
   });
 
   it('serves the D1 digest log to viewer roles', async () => {
