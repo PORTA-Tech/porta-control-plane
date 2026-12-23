@@ -89,3 +89,8 @@ The D1 branch now includes:
 - `src/deviceCredentials.test.ts`: tests secret format, SHA-256 verification and malformed-hash rejection.
 
 These modules are not yet wired into the Worker authentication routes. The API controllers still need to be ported, including the exact bootstrap/account-session authorization checks and the one-time plaintext-secret response. Tests are authored but not run here.
+
+
+The device-auth policy layer is now ported in `src/deviceAuth.ts`. It preserves the existing rollout behaviour: `PORTA_DEVICE_AUTH_MODE` defaults to `log` (missing credentials do not lock out existing agents), while `enforce` rejects requests without a valid device credential. Account access checks also verify that the authenticated device is linked to the requested account. Tests cover log/enforce behaviour and the missing-credential account-access case.
+
+The Worker still does not expose the production device endpoints. Porting the middleware logic is not equivalent to completing controller routes, bootstrap credential issuance, account linking, request validation, and all route-specific authorization.
