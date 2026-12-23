@@ -83,7 +83,7 @@ describe('isHighPressureDay', () => {
 
   it('does not fire without a baseline or without a pressure value', () => {
     expect(isHighPressureDay(buildPayload({ pressureAvgPct: 80 }), null)).toBe(false);
-    expect(isHighPressureDay(buildPayload({ pressureAvgPct: undefined }), hist(30))).toBe(false);
+    expect(isHighPressureDay(buildPayload(), hist(30))).toBe(false);
   });
 });
 
