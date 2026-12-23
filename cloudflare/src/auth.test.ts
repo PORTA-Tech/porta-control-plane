@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   findAuthSessionRecordByToken: vi.fn(),
   revokeAuthSessionFamilyRecords: vi.fn(),
   revokeAuthSessionRecord: vi.fn(),
+  updateAuthSessionRecord: vi.fn(),
   findAuthUserRecordByUserId: vi.fn(),
   verifyAuthUserPasswordOnD1: vi.fn(),
   getAccount: vi.fn(),
@@ -16,7 +17,8 @@ vi.mock('./authSessions.js', () => ({
   createAuthSessionRecord: mocks.createAuthSessionRecord,
   findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken,
   revokeAuthSessionFamilyRecords: mocks.revokeAuthSessionFamilyRecords,
-  revokeAuthSessionRecord: mocks.revokeAuthSessionRecord
+  revokeAuthSessionRecord: mocks.revokeAuthSessionRecord,
+  updateAuthSessionRecord: mocks.updateAuthSessionRecord
 }));
 vi.mock('./authUsers.js', () => ({
   findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
@@ -65,6 +67,7 @@ describe('D1 login route', () => {
     mocks.findAuthSessionRecordByToken.mockResolvedValue(null);
     mocks.revokeAuthSessionFamilyRecords.mockResolvedValue(1);
     mocks.revokeAuthSessionRecord.mockResolvedValue(true);
+    mocks.updateAuthSessionRecord.mockImplementation(async (_db, input) => ({ ...input, session_type: 'access' }));
     mocks.createAuthSessionRecord.mockImplementation(async (_db, input) => ({
       session_id: input.session_id,
       account_id: input.account_id,
@@ -143,4 +146,45 @@ describe('D1 login route', () => {
     expect(response?.status).toBe(401);
     await expect(response?.json()).resolves.toMatchObject({ error_code: 'USER_NOT_FOUND' });
   });
+  it('requires the current password and extends the reauthentication window', async () => {
+    const accessRecord = {
+      session_id: 'access-reauth', account_id: 'account-123', user_id: user.user_id,
+      role: user.role, display_name: user.display_name, session_type: 'access' as const,
+      refresh_family_id: 'family-1', issued_at_utc: '2026-12-23T08:00:00.000Z',
+      expires_at_utc: '2099-01-01T00:00:00.000Z',
+      reauth_expires_at_utc: '2026-12-23T08:01:00.000Z',
+      created_at_utc: '2026-12-23T08:00:00.000Z', updated_at_utc: '2026-12-23T08:00:00.000Z'
+    };
+    mocks.findAuthSessionRecordByToken.mockResolvedValue(accessRecord);
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/reauth', {
+      method: 'POST', headers: { Authorization: 'Bearer access-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'correct' })
+    }), { DB: db });
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({ ok: true });
+    expect(mocks.verifyAuthUserPasswordOnD1).toHaveBeenCalledWith(db, user.user_id, 'correct');
+    expect(mocks.updateAuthSessionRecord).toHaveBeenCalledWith(db, expect.objectContaining({
+      session_id: 'access-reauth', reauth_expires_at_utc: expect.any(String)
+    }));
+  });
+
+  it('rejects an incorrect password during reauthentication', async () => {
+    mocks.findAuthSessionRecordByToken.mockResolvedValue({
+      session_id: 'access-reauth', account_id: 'account-123', user_id: user.user_id,
+      role: user.role, display_name: user.display_name, session_type: 'access',
+      refresh_family_id: 'family-1', issued_at_utc: '2026-12-23T08:00:00.000Z',
+      expires_at_utc: '2099-01-01T00:00:00.000Z',
+      reauth_expires_at_utc: '2099-01-01T00:00:00.000Z',
+      created_at_utc: '2026-12-23T08:00:00.000Z', updated_at_utc: '2026-12-23T08:00:00.000Z'
+    });
+    mocks.verifyAuthUserPasswordOnD1.mockResolvedValue(null);
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/reauth', {
+      method: 'POST', headers: { Authorization: 'Bearer access-token', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password: 'wrong' })
+    }), { DB: db });
+    expect(response?.status).toBe(401);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'INVALID_CREDENTIALS' });
+    expect(mocks.updateAuthSessionRecord).not.toHaveBeenCalled();
+  });
+
 });
