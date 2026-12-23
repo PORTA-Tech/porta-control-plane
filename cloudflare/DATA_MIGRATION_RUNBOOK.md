@@ -85,7 +85,7 @@ node cloudflare/scripts/staging-smoke.mjs
 
 The smoke test requires HTTPS on a staging-named workers.dev hostname. It checks the Worker's health response, verifies that the operator system-health route rejects unauthenticated access, and makes an intentionally unknown public report-token lookup that must return 404 (not a D1/Worker 503). It does not create data or send email. Do not point it at production.
 
-The rehearsal must use a dedicated test account/device and test recipient email. Verify registration and device credential storage, linked-account ownership, a full daily-stat upload, preview/send idempotency, unknown send outcome handling, delete behavior, permanent-link rendering after a Worker restart, and the same frozen HTML before/after import. Then run daily/weekly scheduled jobs with duplicate and failure cases. Record response status, latency, and non-sensitive correlation IDs only.
+The rehearsal must use a dedicated test account/device and test recipient email. Verify registration and device credential storage, linked-account ownership, a full daily-stat upload, preview/send idempotency, unknown send outcome handling, delete behavior, permanent-link rendering after a Worker restart, and the same frozen HTML before/after import. Then test the daily server fallback on its configured 20:30 UTC Cron Trigger, including duplicate claims and failure/retry cases. Weekly digests are not a server-scheduled job: the Windows agent assembles task/project details locally and POSTs `/api/agent/weekly-digest`; test that client-driven flow, its idempotency claim, and duplicate/failure responses separately. Record response status, latency, and non-sensitive correlation IDs only.
 
 ## 6. Remaining work / explicit limitations
 
