@@ -74,7 +74,7 @@ The listed implemented endpoints are staging code only. Passing tests do not est
 - Express middleware and `Router` controllers use Node request/response APIs. Port to Fetch API handlers (or a Worker-native router) while retaining exact paths, status codes, payloads, headers, and auth boundaries.
 - PostgreSQL access through `pg.Pool` must become D1 prepared statements. SQL placeholders, JSON serialization, date handling, transactions, row-count checks, and conflict semantics all need explicit conversion.
 - `.data` filesystem stores must move to durable D1/R2 storage or Worker environment configuration. Do not replace durable audit records with process memory.
-- The two `setInterval` jobs in `src/main.ts` must become Cloudflare scheduled handlers. The daily digest and app-category categorizer need independent schedules, durable deduplication/budget state, and retry/failure semantics.
+- The two `setInterval` jobs in `src/main.ts` must become Cloudflare scheduled handlers. The app-category categorizer now has a two-minute staging Cron and durable daily call budget. The daily digest schedule, durable deduplication, and retry/failure semantics are still outstanding.
 - Runtime secrets/configuration (Resend, Anthropic, signing keys, public URL, CORS origins) must use Worker bindings/secrets, never source-code literals for credentials.
 
 ## Porting order
