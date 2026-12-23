@@ -3,8 +3,8 @@ import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { D1Database, D1PreparedStatement } from './sentReports.js';
 import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './policyEngine.js';
 
-function database() {
-  let stateJson: string | null = null;
+function database(initialState?: Record<string, unknown>) {
+  let stateJson: string | null = initialState ? JSON.stringify(initialState) : null;
   let lockOwner: string | null = null;
   const commands: Record<string, unknown>[] = [];
   const traces: Record<string, unknown>[] = [];
@@ -121,5 +121,39 @@ describe('Cloudflare D1 policy engine', () => {
     await expect(evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:01.000Z'), key))
       .rejects.toThrow('already running');
     await first;
+  });
+
+  it('matches the original engine limits when D1 already contains runtime history', async () => {
+    const populated = {
+      services: {
+        'prod/payments-api': { replicas: 18, last_scale_time: '2026-12-23T10:00:00.000Z',
+          last_policy_trigger: 'previous-policy', trigger_count_last_hour: 6, version: 6 },
+        'prod/checkout-api': { replicas: 12, last_scale_time: null, last_policy_trigger: null,
+          trigger_count_last_hour: 0, version: 0 }
+      },
+      policies: {
+        '018f9b74-ff6a-7b10-baa1-6f4e77a2d901': {
+          last_trigger_at: '2026-12-23T10:00:00.000Z',
+          trigger_timestamps: ['2026-12-23T10:00:00.000Z']
+        }
+      },
+      intervention_timestamps: ['2026-12-23T10:00:00.000Z'],
+      scale_events: {
+        'prod/payments-api': [
+          { timestamp: '2026-12-23T10:04:00.000Z', delta: 4 }
+        ]
+      },
+      traffic_shift_events: {}
+    };
+    const { db } = database(populated);
+    const result = await evaluatePolicyEngineOnD1(
+      db, cpuRequest('2026-12-23T10:10:00.000Z'), signingKey()
+    );
+    expect(result.triggered_policy_ids_in_order).toEqual(['018f9b74-ff6a-7b10-baa1-6f4e77a2d901']);
+    expect(result.signed_commands[0]).toMatchObject({
+      parameters: { desired_replicas: 20 }, state_version: 7
+    });
+    await expect(getPolicyEngineStateOnD1(db, 'prod', 'payments-api'))
+      .resolves.toMatchObject({ replicas: 20, version: 7, trigger_count_last_hour: 7 });
   });
 });
