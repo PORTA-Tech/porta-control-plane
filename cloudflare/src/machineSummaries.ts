@@ -103,3 +103,16 @@ export async function reconcileSummaryDevice(db: D1Database, report: MachineSumm
   }
   await upsertDeviceProfile(db,profile);
 }
+
+const lastUptimeSampleMs = new Map<string,number>();
+export async function appendUptimeSampleOnD1(db:D1Database,report:MachineSummary):Promise<void>{
+ const previous=lastUptimeSampleMs.get(report.machineId)??0;
+ if(Date.now()-previous<5*60*1000)return;
+ lastUptimeSampleMs.set(report.machineId,Date.now());
+ try{
+  await db.prepare(`INSERT OR IGNORE INTO machine_uptime_samples
+   (machine_id,sampled_at_utc,agent_running,user_session_connected,activity_detected)
+   VALUES(?,?,?,?,?)`).bind(report.machineId,report.reportedAtUtc,report.agentRunning?1:0,
+    report.userSessionConnected?1:0,report.activityDetected?1:0).run();
+ }catch{/* uptime is best-effort and must not reject machine inventory ingestion */}
+}
