@@ -122,5 +122,7 @@ describe('account session authentication', () => {
     await expect(authenticateAccountSession(db, 'revoked-token')).resolves.toBeNull();
     store.session = { ...store.session!, revoked_at_utc: null, expires_at_utc: '2020-01-01T00:00:00.000Z' };
     await expect(authenticateAccountSession(db, 'expired-token')).resolves.toBeNull();
+    store.session = { ...store.session!, expires_at_utc: 'not-a-date' };
+    await expect(authenticateAccountSession(db, 'malformed-expiry-token')).resolves.toBeNull();
   });
 });
