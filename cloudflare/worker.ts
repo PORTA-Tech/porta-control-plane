@@ -8,6 +8,7 @@ import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machin
 import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } from './src/machineSummaries.js';
 import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
 import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
+import { recomputeUserHistoryOnD1 } from './src/userHistory.js';
 
 interface Env {
   DB: D1Database;
@@ -186,6 +187,7 @@ export default {
         if (!saved) return response(JSON.stringify({error:'dateLocal is invalid'}),400,{
           'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
         });
+        await recomputeUserHistoryOnD1(env.DB,accountId);
         return response(JSON.stringify({accepted:true}),202,{
           'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
         });
