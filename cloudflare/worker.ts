@@ -626,7 +626,7 @@ export default {
       }
     }
 
-    const experimentStopMatch = url.pathname.match(/^\\/v1\\/experiments\\/([a-z0-9-]+)\\/stop$/i);
+    const experimentStopMatch = url.pathname.match(/^\/v1\/experiments\/([a-z0-9-]+)\/stop$/i);
     if (experimentStopMatch && method === 'POST') {
       let actorId: string | null = null;
       try { actorId = await authorizeOperator(request, env, ['operator', 'admin']); } catch { actorId = null; }
