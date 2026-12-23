@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   updateAuthSessionRecord: vi.fn(),
   findAuthUserRecordByUserId: vi.fn(),
   createAuthUserRecord: vi.fn(),
+  listAuthUserRecords: vi.fn(),
   verifyAuthUserPasswordOnD1: vi.fn(),
   updateAuthUserRecord: vi.fn(),
   updateAuthUserPasswordRecord: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock('./authSessions.js', () => ({
 vi.mock('./authUsers.js', () => ({
   findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
   createAuthUserRecord: mocks.createAuthUserRecord,
+  listAuthUserRecords: mocks.listAuthUserRecords,
   verifyAuthUserPasswordOnD1: mocks.verifyAuthUserPasswordOnD1,
   updateAuthUserRecord: mocks.updateAuthUserRecord,
   updateAuthUserPasswordRecord: mocks.updateAuthUserPasswordRecord
@@ -77,6 +79,7 @@ describe('D1 login route', () => {
     vi.clearAllMocks();
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.createAuthUserRecord.mockResolvedValue(user);
+    mocks.listAuthUserRecords.mockResolvedValue([user]);
     mocks.verifyAuthUserPasswordOnD1.mockResolvedValue(user);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
     mocks.updateAuthUserPasswordRecord.mockResolvedValue(true);
@@ -329,6 +332,19 @@ describe('D1 login route', () => {
     expect(accessCodeMocks.createAccessCode).toHaveBeenCalledWith(db, expect.objectContaining({
       type: 'signup', createdBy: 'admin@example.com', ttlMinutes: 20
     }));
+  });
+
+  it('lists D1 auth users using only public identity fields', async () => {
+    mocks.listAuthUserRecords.mockResolvedValue([
+      { ...user, user_id: 'z@example.com' },
+      { ...user, user_id: 'a@example.com' }
+    ]);
+    const response = await handleAuth(new Request('https://reporta.example/api/auth/users'), { DB: db });
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toEqual([
+      { user_id: 'a@example.com', role: 'developer', display_name: 'Person' },
+      { user_id: 'z@example.com', role: 'developer', display_name: 'Person' }
+    ]);
   });
 
 });
