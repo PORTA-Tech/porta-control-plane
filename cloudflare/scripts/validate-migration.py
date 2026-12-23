@@ -47,7 +47,7 @@ def parse_ddl(source: str):
                 columns.add(name)
         parsed[table_name] = columns
     for table_name, column_name in re.findall(
-        r"ALTER TABLE\\s+([a-z_][a-z0-9_]*)[\\s\\S]*?ADD COLUMN(?: IF NOT EXISTS)?\\s+([a-z_][a-z0-9_]*)",
+        r"ALTER TABLE\s+([a-z_][a-z0-9_]*)[\s\S]*?ADD COLUMN(?: IF NOT EXISTS)?\s+([a-z_][a-z0-9_]*)",
         source,
         re.IGNORECASE,
     ):
