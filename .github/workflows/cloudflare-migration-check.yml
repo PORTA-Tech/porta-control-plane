@@ -33,3 +33,4 @@ jobs:
         with:
           python-version: "3.x"
       - run: python cloudflare/scripts/validate-migration.py
+      - run: python -c "import json; json.load(open('cloudflare/wrangler.jsonc', encoding='utf-8'))"
