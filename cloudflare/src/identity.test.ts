@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   listRecentDeviceCredentialIssuancesOnD1: vi.fn(), listSecurityEventsOnD1: vi.fn(),
   readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
   readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
+  listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -63,6 +64,8 @@ vi.mock('./operatorAuditStore.js', () => ({
   readAuditAlertHistoryOnD1: mocks.readAuditAlertHistoryOnD1,
   readActiveAuditAlertsOnD1: mocks.readActiveAuditAlertsOnD1,
   resolveAuditAlertOnD1: mocks.resolveAuditAlertOnD1,
+  listDecisionTracesOnD1: mocks.listDecisionTracesOnD1,
+  verifyDecisionTraceOnD1: mocks.verifyDecisionTraceOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
@@ -110,6 +113,8 @@ describe('D1 identity self-service routes', () => {
     mocks.readAuditAlertHistoryOnD1.mockResolvedValue([]);
     mocks.readActiveAuditAlertsOnD1.mockResolvedValue([]);
     mocks.resolveAuditAlertOnD1.mockResolvedValue({ alert_id: 'alert123', status: 'resolved' });
+    mocks.listDecisionTracesOnD1.mockResolvedValue([]);
+    mocks.verifyDecisionTraceOnD1.mockResolvedValue({ trace_id: 'trace-1', result: 'match' });
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
@@ -130,6 +135,19 @@ describe('D1 identity self-service routes', () => {
     mocks.getDeviceProfile.mockResolvedValue(null);
     mocks.upsertDeviceProfile.mockResolvedValue(undefined);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('reads decision traces and verifies replay only for permitted roles', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    const traces = await handleIdentity(request('/v1/audit/decision-traces?limit=30'), db);
+    expect(traces?.status).toBe(200);
+    expect(mocks.listDecisionTracesOnD1).toHaveBeenCalledWith(db, 30);
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('auditor');
+    const replay = await handleIdentity(request('/v1/audit/replay/verify', 'POST', { trace_id: 'trace-1' }), db, {
+      CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM: 'public-key'
+    });
+    expect(replay?.status).toBe(200);
+    expect(mocks.verifyDecisionTraceOnD1).toHaveBeenCalledWith(db, 'trace-1', 'public-key');
   });
 
   it('reads active or historical alerts with role enforcement', async () => {
