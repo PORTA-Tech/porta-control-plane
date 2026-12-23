@@ -12,6 +12,7 @@ import { ensureAuthAccountIdentity, getAccount, getAccountByPrimaryEmail, upsert
 import type { D1Database } from './sentReports.js';
 import { hashPasswordScryptV1 } from './passwords.js';
 import { consumePasswordResetCode, consumeSignupCode, createAccessCode, listActiveAccessCodes } from './authAccessCodes.js';
+import { appendGrowthEventOnD1 } from './growthEvents.js';
 
 interface AuthEnv {
   DB: D1Database;
@@ -268,6 +269,11 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
     };
     await upsertAccount(env.DB, accountProfile);
     await ensureAuthAccountIdentity(env.DB, created, accountProfile);
+    await appendGrowthEventOnD1(env.DB, {
+      eventKey: `account_registered:${accountId}`, eventType: 'account_registered',
+      accountId, userId, occurredAtUtc: now, source: 'auth_register',
+      metadata: { role: created.role }
+    });
     return json({ ok: true, user: {
       account_id: accountId, user_id: created.user_id, role: created.role,
       display_name: created.display_name, auth_provider: created.auth_provider ?? null
