@@ -68,10 +68,10 @@ Implemented and covered by the Cloudflare migration test workflow:
 
 Still unported or incomplete:
 
-- Full /v1 global operator authentication parity, including `x-operator-key` header mode, the complete route-policy table, and recent re-authentication semantics across all sensitive controllers. RBAC and a limited audit/security read slice are now ported; the remaining audit ledger/outbox dispatch, security events/policy, and policy-governance routes are incomplete.
+- Operator authentication now supports bearer sessions and the `x-operator-id` / `x-operator-role` / `x-operator-key` header mode. A centralized route-policy table enforces the source role matrix, fails closed on unknown routes, and applies recent re-authentication to sensitive session writes. Route handlers still remain incomplete across several controller groups.
 - Remaining agent routes: machine-summary read/ack routes, machine-summary operator read surfaces, runtime config metadata and heartbeat/telemetry read APIs, remaining history read APIs, narrative, digest delivery, and user context.
 - Remaining /v1 controllers: SLO, growth read APIs, cohorts, experiments, adapter, policy, and system health. `/v1/nodes/snapshot`, machine summary/detail/actions, recent actions, uptime, daily stats, and `/v1/digest/log` now read from D1. Config now has signed submission and D1 ledger/runtime reads; rollout has D1 state/transition routes, dry-run preview, and validation-gate report reads/writes; evaluation, evidence packs, automatic rollback and full cooldown controls remain. Audit, security, and RBAC have partial D1-backed route coverage; decision-trace writes, full ledger integrity/import, metrics producers and remaining endpoints still need parity work.
-- Full operator header-key authentication and the complete source route-policy table; the currently migrated operator endpoints enforce role checks locally and fail closed for unported paths.
+- Remaining operator controller handlers: SLO, growth, cohorts, experiments, adapter, policy, and system health. The centralized route policy blocks access where a handler is not yet ported.
 - Identity edge cases and complete admin user-management.
 - Growth active-day tracking and account activation processing.
 - Scheduled jobs, durable job state, and complete data import/cutover rehearsal.
