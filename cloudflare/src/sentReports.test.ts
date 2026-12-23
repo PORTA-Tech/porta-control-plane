@@ -78,7 +78,7 @@ describe('Cloudflare D1 sent-report store', () => {
   });
 
   it('limits public token lookup to sent reports with non-empty frozen HTML', async () => {
-    const stmt = statement({ first: vi.fn(async () => '<html>frozen</html>') });
+    const stmt = statement({ first: vi.fn(async () => '<html>frozen</html>' as never) });
     const db = database(stmt);
 
     await expect(getReportPageByToken(db, 't'.repeat(43))).resolves.toBe('<html>frozen</html>');
@@ -87,7 +87,7 @@ describe('Cloudflare D1 sent-report store', () => {
   });
 
   it('refuses to delete another account’s report', async () => {
-    const stmt = statement({ first: vi.fn(async () => ({ account_id: 'different-account' })) });
+    const stmt = statement({ first: vi.fn(async () => ({ account_id: 'different-account' } as never)) });
     const db = database(stmt);
 
     await expect(deleteSentReport(db, 'report-1', 'account-1')).resolves.toBe(false);
