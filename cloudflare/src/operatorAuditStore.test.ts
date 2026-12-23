@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1, applySignedConfigOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1, applySignedConfigOnD1, getRolloutRuntimeStateOnD1, transitionRolloutStateOnD1, listRolloutTransitionsOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -46,6 +46,25 @@ describe('D1 operator audit and outbox', () => {
     await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: true });
     all.mockResolvedValue({ results: [{ record_json: JSON.stringify({ ...unsigned, hash: 'tampered' }) }] });
     await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: false, index: 0, reason: 'hash_mismatch' });
+  });
+
+  it('transitions rollout state in D1 and appends the operator audit event', async () => {
+    const { db, batch, first, all } = database();
+    first.mockResolvedValue({ rollout_state: 'IDLE', cooldown_until_utc: null, updated_at_utc: '2026-12-23T08:00:00.000Z' });
+    all.mockResolvedValue({ results: [] });
+    await expect(getRolloutRuntimeStateOnD1(db)).resolves.toMatchObject({ state: 'IDLE', cooldownUntilUtc: null });
+    const result = await transitionRolloutStateOnD1(db, 'PROMOTING', 'operator-1', 'operator_promote');
+    expect(result).toMatchObject({ ok: true, state: { state: 'PROMOTING' }, transition: { from: 'IDLE', to: 'PROMOTING', changed: true } });
+    expect(batch).toHaveBeenCalledTimes(2);
+    await expect(listRolloutTransitionsOnD1(db, 10)).resolves.toEqual([]);
+  });
+
+  it('rejects invalid rollout transitions without changing state', async () => {
+    const { db, first, run } = database();
+    first.mockResolvedValue({ rollout_state: 'IDLE', cooldown_until_utc: null, updated_at_utc: '2026-12-23T08:00:00.000Z' });
+    const result = await transitionRolloutStateOnD1(db, 'ROLLED_BACK', 'operator-1', 'invalid');
+    expect(result).toEqual({ ok: false, error: 'invalid_transition', from: 'IDLE', to: 'ROLLED_BACK' });
+    expect(run).toHaveBeenCalledTimes(1);
   });
 
   it('verifies and atomically applies an Ed25519-signed config envelope', async () => {
