@@ -48,6 +48,11 @@ describe('machine summary normalization', () => {
       continuityState: 'pause' }))).toMatchObject({focusEpisodeQuality:0.72,focusEpisodeSeconds:90,focusEpisodeState:'pause'});
   });
 
+  it('derives focus and attention reason codes and text', () => {
+    expect(normalizeMachineSummary(payload({attentionSegmentKind:'away',focusEpisodeState:'reset',attentionSegmentSeconds:125})))
+      .toMatchObject({attentionSegmentReasonCode:'away',attentionSegmentReasonText:'Away for 2m 5s.',focusEpisodeReasonCode:'long_break'});
+  });
+
   it('normalizes legacy break action names', () => {
     expect(normalizeMachineSummary(payload({ breakPendingAction: 'stretch_break_suggestion' })))
       .toMatchObject({ breakPendingKind: 'short_break', breakNeeded: true });
