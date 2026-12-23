@@ -3,7 +3,7 @@ import { parseDeviceRegistrationRequest, registerDeviceOnD1, linkDeviceOnD1, unl
 import { handleReports } from './src/reports.js';
 import { handleAuth } from './src/auth.js';
 import { handleIdentity } from './src/identity.js';
-import { requireDeviceAuth } from './src/deviceAuth.js';
+import { requireDeviceAuth, attachDeviceIdentity } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
 import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } from './src/machineSummaries.js';
 
@@ -168,10 +168,7 @@ export default {
         if (!normalized) return response(JSON.stringify({ error: 'invalid machine summary payload' }), 400, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
-        const identity = await (async () => {
-          const { attachDeviceIdentity } = await import('./src/deviceAuth.js');
-          return attachDeviceIdentity(env.DB, request);
-        })();
+        const identity = await attachDeviceIdentity(env.DB, request);
         const credentialMatchesPayload = identity.deviceAuthenticated &&
           (!normalized.deviceId || normalized.deviceId === identity.authenticatedDeviceId);
         const trusted = identity.deviceAuthenticated && credentialMatchesPayload;
