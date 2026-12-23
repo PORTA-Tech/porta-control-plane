@@ -45,3 +45,20 @@ CREATE TABLE IF NOT EXISTS security_sensitive_policy (
   sensitive_actions_json TEXT NOT NULL,
   updated_at_utc TEXT NULL
 );
+
+CREATE TABLE IF NOT EXISTS audit_alert_history (
+  history_id TEXT PRIMARY KEY,
+  alert_id TEXT NOT NULL,
+  alert_type TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK (severity IN ('warning', 'critical')),
+  status TEXT NOT NULL CHECK (status IN ('active', 'resolved')),
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  target_service TEXT NOT NULL,
+  correlation_id TEXT NOT NULL,
+  threshold TEXT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_alert_history_alert
+  ON audit_alert_history (alert_id, created_at_utc DESC);
