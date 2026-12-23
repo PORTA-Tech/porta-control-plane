@@ -62,6 +62,7 @@ export async function appendOperatorAuditEventOnD1(
       (outbox_id, dedupe_key, topic, created_at_utc, payload_json, delivered_at_utc, attempts, last_error)
       VALUES (?, ?, 'audit.event', ?, ?, NULL, 0, NULL)`).bind(outboxId, event.eventId, createdAt, JSON.stringify(event))
   ];
+  if (!db.batch) throw new Error('D1 batch support is required for atomic audit persistence');
   const results = await db.batch(statements);
   if (results.some(result => (result.meta?.changes ?? 0) !== 1)) throw new Error('Audit event was not fully persisted');
   return event;
