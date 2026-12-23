@@ -153,6 +153,21 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
       refresh_family_id TEXT NULL
     );
 
+CREATE TABLE IF NOT EXISTS auth_access_codes (
+      id TEXT PRIMARY KEY,
+      code_type TEXT NOT NULL CHECK (code_type IN ('signup', 'password_reset')),
+      code TEXT NOT NULL,
+      user_id TEXT NULL,
+      created_by TEXT NOT NULL,
+      created_at_utc TEXT NOT NULL,
+      expires_at_utc TEXT NOT NULL,
+      used_at_utc TEXT NULL
+    );
+
+CREATE INDEX IF NOT EXISTS idx_auth_access_codes_active
+      ON auth_access_codes (code_type, code, expires_at_utc)
+      WHERE used_at_utc IS NULL;
+
 CREATE TABLE IF NOT EXISTS growth_events (
       event_id TEXT PRIMARY KEY,
       event_key TEXT NOT NULL,
