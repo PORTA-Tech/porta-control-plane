@@ -12,6 +12,7 @@ import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.
 import { getKnownCategories, queueUnknownCategories } from './src/appCategoryLabelStore.js';
 import { hasTrustworthySummaryActivity, recordMachineInstalledOnD1, recordActiveDayAndMaybeActivateOnD1 } from './src/growthActivity.js';
 import { runAppCategoryCategorizationOnD1 } from './src/appCategoryWorker.js';
+import { buildNarrativeLineOnD1, isNarrativeKind } from './src/narrative.js';
 
 interface Env {
   DB: D1Database;
@@ -169,6 +170,31 @@ export default {
 
 
 
+
+
+    if (method === 'POST' && url.pathname === '/api/agent/narrative') {
+      const auth = await requireDeviceAuth(env.DB,request,env);
+      if (!auth.allowed) return response(JSON.stringify(auth.body),auth.status,{
+        'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+      });
+      try {
+        let payload:unknown;
+        try { payload=await request.json(); } catch { payload=null; }
+        const body=payload&&typeof payload==='object'&&!Array.isArray(payload)?payload as Record<string,unknown>:{};
+        const accountId=typeof body.accountId==='string'?body.accountId.trim():'';
+        const dateLocal=typeof body.dateLocal==='string'&&/^\\d{4}-\\d{2}-\\d{2}$/.test(body.dateLocal.trim())?body.dateLocal.trim():'';
+        const kind=isNarrativeKind(body.kind)?body.kind:null;
+        if(!accountId||!dateLocal||!kind)return response(JSON.stringify({line:null,error:'accountId, dateLocal and a valid kind are required'}),400,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+        const situation=body.situation&&typeof body.situation==='object'&&!Array.isArray(body.situation)
+          ? body.situation as Record<string,unknown> : {};
+        const line=await buildNarrativeLineOnD1(env.DB,env.ANTHROPIC_API_KEY??'',accountId,dateLocal,kind,situation);
+        return response(JSON.stringify({line}),200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      } catch {
+        return response(JSON.stringify({line:null}),200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      }
+    }
 
     if (method === 'POST' && url.pathname === '/api/agent/categories/resolve') {
       try {
