@@ -58,7 +58,13 @@ const policies:Policy[]=[
 ];
 const MAX_SCALE_PER_10_MIN=6, MAX_TRAFFIC_SHIFT_PER_HOUR=50, GLOBAL_INTERVENTION_CAP_PER_HOUR=30;
 const canonical=(v:unknown):string=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.entries(v as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>JSON.stringify(k)+':'+canonical(x)).join(',')+'}';
-const uuid=(seed:string)=>{const h=Array.from(new Uint8Array(new TextEncoder().encode(seed))).map(x=>x.toString(16).padStart(2,'0')).join('').padEnd(32,'0');return crypto.randomUUID().replace(/-/g,'').slice(0,0)+h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
+async function deterministicUuid(seed:string):Promise<string>{
+ const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(seed)));
+ const hex=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('').slice(0,32).split('');
+ hex[12]='4';hex[16]=((parseInt(hex[16]??'8',16)&0x3)|0x8).toString(16);
+ const value=hex.join('');
+ return value.slice(0,8)+'-'+value.slice(8,12)+'-'+value.slice(12,16)+'-'+value.slice(16,20)+'-'+value.slice(20,32);
+}
 function pemBytes(pem:string):ArrayBuffer {
  const b64=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,'');
  const raw=atob(b64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
@@ -92,7 +98,7 @@ async function trace(db:D1Database,input:Record<string,unknown>,privateKeyPem:st
 async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluationRequest,privateKeyPem:string):Promise<PolicyEvaluationResponse>{
  const now=request.timestamp??new Date().toISOString(),nowMs=Date.parse(now);
  if(!Number.isFinite(nowMs))throw new Error('Invalid policy evaluation timestamp');
- const correlation=request.correlation_id??crypto.randomUUID(),kill=request.kill_switch_enabled??true;
+ const correlation=request.correlation_id??await deterministicUuid(`corr:${request.environment}:${request.service??'all'}:${now}`),kill=request.kill_switch_enabled??true;
  const state=await loadState(db);state.intervention_timestamps=prune(nowMs,state.intervention_timestamps,3600000);
  const triggered:string[]=[],blocked:string[]=[],commands:SignedInterventionCommand[]=[];
  const ordered=policies.filter(p=>p.enabled).sort((a,b)=>a.priority-b.priority||a.policy_id.localeCompare(b.policy_id));
@@ -128,16 +134,16 @@ async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluati
   }
   if(decision==='intervene'&&svc){
    svc.version++;svc.last_policy_trigger=p.policy_id;svc.trigger_count_last_hour++;runtime.last_trigger_at=now;runtime.trigger_timestamps.push(now);state.intervention_timestamps.push(now);
-   const base={command_id:crypto.randomUUID(),policy_id:p.policy_id,target_service:p.resource_scope.service,action:p.action.type,parameters:params,issued_at:now,expires_at:new Date(nowMs+300000).toISOString(),state_version:svc.version};
+   const base={command_id:await deterministicUuid(`${p.policy_id}:${key}:${svc.version}:${now}`),policy_id:p.policy_id,target_service:p.resource_scope.service,action:p.action.type,parameters:params,issued_at:now,expires_at:new Date(nowMs+300000).toISOString(),state_version:svc.version};
    const signed=await signPayload(base,privateKeyPem);
    const command:SignedInterventionCommand={...base,signature_input_hash:signed.hash,signature:{algorithm:'Ed25519',key_id:'cp-root-key-01',signature:signed.signature}};
    commands.push(command);triggered.push(p.policy_id);
    await db.prepare(`INSERT INTO signed_intervention_commands(command_id,policy_id,target_service,action,parameters_json,issued_at,expires_at,state_version,signature_input_hash,signature_json,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(command.command_id,command.policy_id,command.target_service,command.action,JSON.stringify(command.parameters),command.issued_at,command.expires_at,command.state_version,command.signature_input_hash,JSON.stringify(command.signature),JSON.stringify(command)).run();
-   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc.version,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:true,action_decision:'intervene',action_parameters:params,confidence_score:1,triggered_by:'policy-engine-v1'},privateKeyPem);
+   await trace(db,{trace_id:await deterministicUuid(`${p.policy_id}:${now}:intervene`),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc.version,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:true,action_decision:'intervene',action_parameters:params,confidence_score:1,triggered_by:'policy-engine-v1'},privateKeyPem);
    await incrementAuditMetricOnD1(db,'policy_trigger_total',1,{policy_id:p.policy_id});await incrementAuditMetricOnD1(db,'intervention_signed_total',1,{policy_id:p.policy_id});
   }else{
    blocked.push(p.policy_id);
-   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc?.version??0,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:condition,action_decision:decision,action_parameters:{reason},confidence_score:condition?1:0,triggered_by:'policy-engine-v1'},privateKeyPem);
+   await trace(db,{trace_id:await deterministicUuid(`${p.policy_id}:${now}:${decision==='skip'?'skip:condition':decision==='cooldown'?'cooldown':'blocked:'+reason}`),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc?.version??0,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:condition,action_decision:decision,action_parameters:{reason},confidence_score:condition?1:0,triggered_by:'policy-engine-v1'},privateKeyPem);
    if(decision==='cooldown')await incrementAuditMetricOnD1(db,'policy_cooldown_active_total',1,{policy_id:p.policy_id});
   }
  }
