@@ -541,6 +541,23 @@ describe('D1 identity self-service routes', () => {
       'security.access_denied', 'rbac.revoke', expect.objectContaining({ reason_code: 'reauth_required', result: 'DENIED' }));
   });
 
+  it('authenticates operator key headers and applies the central route role policy', async () => {
+    const valid = new Request('https://reporta.example/v1/nodes/snapshot', { headers: {
+      'x-operator-id': 'console-operator', 'x-operator-role': 'viewer', 'x-operator-key': 'secret'
+    } });
+    const allowed = await handleIdentity(valid, db, { PORTA_OPERATOR_KEY: 'secret' });
+    expect(allowed?.status).toBe(200);
+    const denied = new Request('https://reporta.example/v1/config/submit', { method: 'POST', headers: {
+      'x-operator-id': 'console-viewer', 'x-operator-role': 'viewer', 'x-operator-key': 'secret'
+    }, body: '{}' });
+    const blocked = await handleIdentity(denied, db, { PORTA_OPERATOR_KEY: 'secret' });
+    expect(blocked?.status).toBe(403);
+    await expect(blocked?.json()).resolves.toMatchObject({ error_code: 'RBAC_DENIED', required_role: 'operator' });
+    const unconfigured = await handleIdentity(valid, db, {});
+    expect(unconfigured?.status).toBe(401);
+    await expect(unconfigured?.json()).resolves.toMatchObject({ error_code: 'OPERATOR_KEY_NOT_CONFIGURED' });
+  });
+
   it('requires an interactive bearer session', async () => {
     const response = await handleIdentity(new Request('https://reporta.example/v1/me'), db);
     expect(response?.status).toBe(401);
