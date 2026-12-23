@@ -19,7 +19,8 @@
     "@porta/api-contracts": "file:vendor/api-contracts-local",
     "express": "^4.21.1",
     "pg": "^8.20.0",
-    "resend": "^4.0.0"
+    "resend": "^4.0.0",
+    "scrypt-js": "^3.0.1"
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "^12.1.0",
