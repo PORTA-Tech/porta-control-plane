@@ -34,6 +34,14 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+function envBoolean(raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined) return fallback;
+  const normalized = raw.trim().toLowerCase();
+  if (['1', 'true', 'yes', 'on'].includes(normalized)) return true;
+  if (['0', 'false', 'no', 'off'].includes(normalized)) return false;
+  return fallback;
+}
+
 function positiveMinutes(raw: string | undefined, fallback: number): number {
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? Math.max(1, Math.trunc(value)) : fallback;
@@ -191,9 +199,9 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
 
   if (url.pathname === '/api/auth/access-help' && method === 'GET') {
     return json({
-      signup_enabled: env.AUTH_ALLOW_SELF_REGISTER !== 'false',
-      admin_signup_enabled: env.AUTH_ALLOW_SELF_REGISTER_ADMIN !== 'false',
-      signup_code_required: env.AUTH_REQUIRE_SIGNUP_CODE === 'true',
+      signup_enabled: envBoolean(env.AUTH_ALLOW_SELF_REGISTER, true),
+      admin_signup_enabled: envBoolean(env.AUTH_ALLOW_SELF_REGISTER_ADMIN, true),
+      signup_code_required: envBoolean(env.AUTH_REQUIRE_SIGNUP_CODE, false),
       signup_code_length: 6,
       user_id_rules: { pattern: '^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$', min_length: 5, max_length: 128, example: 'name@example.test' },
       password_rules: { min_length: 8, requires_upper: true, requires_lower: true, requires_number: true }
@@ -201,7 +209,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
   }
 
   if (url.pathname === '/api/auth/register' && method === 'POST') {
-    if (env.AUTH_ALLOW_SELF_REGISTER === 'false') {
+    if (!envBoolean(env.AUTH_ALLOW_SELF_REGISTER, true)) {
       return json({ error_code: 'SIGNUP_DISABLED', message: 'Self registration is disabled.' }, 403);
     }
     let payload: Record<string, unknown> = {};
@@ -222,7 +230,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
     }
     const allowedRoles = new Set(['viewer', 'developer', 'auditor', 'operator', 'admin']);
     if (!allowedRoles.has(role)) return json({ error_code: 'VALIDATION_ERROR', message: 'Unsupported role.' }, 400);
-    if (role === 'admin' && env.AUTH_ALLOW_SELF_REGISTER_ADMIN === 'false') {
+    if (role === 'admin' && !envBoolean(env.AUTH_ALLOW_SELF_REGISTER_ADMIN, true)) {
       return json({ error_code: 'ADMIN_SIGNUP_DISABLED', message: 'Admin self registration is disabled.' }, 403);
     }
     if (password.length < 8) return json({ error_code: 'WEAK_PASSWORD', message: 'password must be at least 8 characters and include upper/lower/number.' }, 400);
@@ -232,7 +240,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
     if (await findAuthUserRecordByUserId(env.DB, userId)) {
       return json({ error_code: 'USER_EXISTS', message: 'User already exists.' }, 409);
     }
-    if (env.AUTH_REQUIRE_SIGNUP_CODE === 'true') {
+    if (envBoolean(env.AUTH_REQUIRE_SIGNUP_CODE, false)) {
       if (!/^\d{6}$/.test(signupCode)) return json({ error_code: 'INVALID_SIGNUP_CODE', message: 'signup_code must be a 6-digit code issued by admin.' }, 400);
       const consumed = await consumeSignupCode(env.DB, signupCode);
       if (!consumed.ok) return json(consumed, 400);
