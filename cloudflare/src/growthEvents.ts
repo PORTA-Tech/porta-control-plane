@@ -1,6 +1,6 @@
 import type { D1Database } from './sentReports.js';
 
-export type D1GrowthEventType = 'account_registered' | 'membership_joined' | 'device_capture_consented' | 'device_linked' | 'machine_installed';
+export type D1GrowthEventType = 'account_registered' | 'membership_joined' | 'device_capture_consented' | 'device_linked' | 'machine_installed' | 'account_active_day' | 'account_activated';
 
 export interface D1GrowthEventInput {
   eventKey: string;
