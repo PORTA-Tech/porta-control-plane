@@ -188,3 +188,10 @@ Uptime sampling is best-effort and isolate-throttled, matching the source servic
 ### Fleet machine read models (not exposed yet)
 
 The D1 read layer now joins stored machine summaries to account, organization, membership, and device identity; derives online/recent/offline presence, input-data quality, self-test state, and outdated-agent status; and provides uptime and account daily-stat queries. These functions are intentionally not routed under `/v1/machines` yet. The existing Express machine controller is protected by global operator authentication and RBAC, and exposing the Worker read routes before that shared authorization layer is ported would create an access-control gap.
+
+
+### Scheduled app-category classifier
+
+The staging Worker now has a two-minute Cron Trigger that drains up to 50 pending coarse app tokens per pass and classifies them through Anthropic Haiku. Results are validated against the closed eight-category set and written as `source='llm'`; D1 upserts never overwrite an operator override. A D1 state row enforces the source worker's 200-call-per-UTC-day ceiling across isolates and restarts. Failed model calls leave tokens pending for a later pass.
+
+The Cron is staging configuration only. The daily digest Cron and its email/deduplication pipeline are not yet ported.
