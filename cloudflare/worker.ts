@@ -1,5 +1,5 @@
 import { getReportPageByToken, type D1Database } from './src/sentReports.js';
-import { parseDeviceRegistrationRequest, registerDeviceOnD1 } from './src/deviceIdentity.js';
+import { parseDeviceRegistrationRequest, registerDeviceOnD1, linkDeviceOnD1, unlinkDeviceOnD1, issueCredentialForAccount, authenticateAccountSession } from './src/deviceIdentity.js';
 
 interface Env {
   DB: D1Database;
@@ -39,7 +39,40 @@ export default {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
 
-    if (method === 'POST' && url.pathname === '/api/device/register') {\n      let body: unknown;\n      try { body = await request.json(); } catch { body = null; }\n      const payload = parseDeviceRegistrationRequest(body);\n      if (!payload) {\n        return response(JSON.stringify({ error_code: 'VALIDATION_ERROR', message: 'Invalid device registration payload.' }), 400, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n      try {\n        const result = await registerDeviceOnD1({\n          db: env.DB, payload,\n          sourceIp: request.headers.get('cf-connecting-ip'),\n          userAgent: request.headers.get('user-agent')\n        });\n        return response(JSON.stringify(result.deviceSecret\n          ? { ...result.value, deviceSecret: result.deviceSecret }\n          : result.value), 200, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      } catch {\n        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n    }\n\n    if (method === 'GET' && url.pathname === '/health') {
+    if (method === 'POST' && url.pathname === '/api/device/register') {\n      let body: unknown;\n      try { body = await request.json(); } catch { body = null; }\n      const payload = parseDeviceRegistrationRequest(body);\n      if (!payload) {\n        return response(JSON.stringify({ error_code: 'VALIDATION_ERROR', message: 'Invalid device registration payload.' }), 400, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n      try {\n        const result = await registerDeviceOnD1({\n          db: env.DB, payload,\n          sourceIp: request.headers.get('cf-connecting-ip'),\n          userAgent: request.headers.get('user-agent')\n        });\n        return response(JSON.stringify(result.deviceSecret\n          ? { ...result.value, deviceSecret: result.deviceSecret }\n          : result.value), 200, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      } catch {\n        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n    }\n\n    if (method === 'POST' && ['/api/device/link-account','/api/device/unlink-account','/api/device/issue-credential'].includes(url.pathname)) {
+      const auth = request.headers.get('authorization') ?? '';
+      const token = /^Bearer\\s+(.+)$/i.exec(auth)?.[1]?.trim();
+      if (!token) return response(JSON.stringify({error:'unauthorized',error_code:'SESSION_REQUIRED'}),401,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      let session: {accountId:string;userId:string}|null;
+      try { session=await authenticateAccountSession(env.DB,token); }
+      catch { return response(JSON.stringify({error:'Service temporarily unavailable'}),503,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}); }
+      if (!session) return response(JSON.stringify({error:'unauthorized',error_code:'SESSION_EXPIRED'}),401,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      let body: unknown;
+      try { body=await request.json(); } catch { body=null; }
+      const p=body&&typeof body==='object'?body as Record<string,unknown>:{};
+      const deviceId=typeof p.deviceId==='string'?p.deviceId.trim():'';
+      if(!deviceId) return response(JSON.stringify({error_code:'VALIDATION_ERROR',message:'A deviceId is required.'}),400,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      try {
+        let result:{status:number;body:Record<string,unknown>};
+        if(url.pathname==='/api/device/link-account'){
+          const accountId=typeof p.accountId==='string'?p.accountId.trim():'';
+          const orgId=typeof p.orgId==='string'?p.orgId.trim():'';
+          if(!accountId||!orgId) return response(JSON.stringify({error_code:'VALIDATION_ERROR',message:'deviceId, accountId and orgId are required.'}),400,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+          if(accountId!==session.accountId) return response(JSON.stringify({error_code:'ACCOUNT_MISMATCH',message:'The signed-in account may only link a device to itself.'}),403,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+          result=await linkDeviceOnD1(env.DB,{deviceId,accountId,orgId});
+        } else if(url.pathname==='/api/device/unlink-account'){
+          if(p.accountId!==undefined && p.accountId!==null && p.accountId!==session.accountId) return response(JSON.stringify({error_code:'ACCOUNT_MISMATCH',message:'The signed-in account may only unlink a device from itself.'}),403,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+          result=await unlinkDeviceOnD1(env.DB,{deviceId,accountId:session.accountId,orgId:typeof p.orgId==='string'?p.orgId:null});
+        } else {
+          result=await issueCredentialForAccount(env.DB,deviceId,session.accountId,request.headers.get('cf-connecting-ip'),request.headers.get('user-agent'));
+        }
+        return response(JSON.stringify(result.body),result.status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      } catch {
+        return response(JSON.stringify({error:'Service temporarily unavailable'}),503,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      }
+    }
+
+    if (method === 'GET' && url.pathname === '/health') {
       return response(JSON.stringify({ ok: true, service: 'reporta-control-plane', runtime: 'cloudflare-workers' }), 200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
