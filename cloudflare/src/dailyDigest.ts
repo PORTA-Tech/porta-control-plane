@@ -99,3 +99,60 @@ export async function handleDailyDigest(request:Request,env:Env):Promise<Respons
  try{await writeStats(env.DB,accountId,body,payload);}catch{/* email result is authoritative; stats can be retried */}
  return json({accepted:true,sent,...(!sent?{reason:'send_failed'}:{})},202);
 }
+
+type FallbackStatsRow={
+ account_id:string;date_local:string;tracked_seconds:number;focus_seconds:number;focus_score:number;
+ longest_streak_seconds:number;distraction_seconds:number;distraction_count:number;
+ avg_distraction_duration_seconds:number;context_switch_count:number;overload_events:number;
+ breaks_taken:number;breaks_suggested:number;social_media_loops:number;social_media_seconds:number;
+ away_seconds:number;pressure_avg_pct:number;first_focus_utc:string|null;peak_pressure_utc:string|null;
+ most_distracted_hour:number|null;top_apps:string|null;goal:string|null;midday_answer:string|null;
+};
+function storedTopApps(value:string|null):Array<{label:string;seconds:number;category?:number}>{
+ if(!value)return [];try{return parseApps(JSON.parse(value));}catch{return [];}
+}
+function fallbackPayload(r:FallbackStatsRow,now:Date):DailyDigestPayload{
+ const hour=r.most_distracted_hour;
+ return {accountId:r.account_id,deviceId:'',machineId:'server-cron',dateLocal:r.date_local,
+  timezoneOffsetMinutes:240,reportedAtUtc:now.toISOString(),trackedSeconds:r.tracked_seconds,
+  focusSeconds:r.focus_seconds,focusQualityScore:r.focus_score/100,distractionSeconds:r.distraction_seconds,
+  awaySeconds:r.away_seconds,contextExcursionSeconds:0,longestFocusStreakSeconds:r.longest_streak_seconds,
+  fragmentationEpisodeCount:r.distraction_count,socialMediaLoopCount:r.social_media_loops,gamingEpisodeCount:0,
+  socialMediaSeconds:r.social_media_seconds,gamingLauncherSeconds:0,gamingActiveSeconds:0,passiveConsumptionSeconds:0,
+  commMonitoringReturnCount:0,socialMediaReturnCount:r.social_media_loops,overloadEpisodeCount:r.overload_events,
+  breaksTakenCount:r.breaks_taken,breaksSuggestedCount:r.breaks_suggested,
+  mostDistractedHourLabel:hour===null||hour<0?'n/a':String(hour).padStart(2,'0')+':00-'+String(hour).padStart(2,'0')+':59',
+  developmentSeconds:0,productivitySeconds:0,communicationSeconds:0,entertainmentSeconds:0,
+  firstFocusBlockUtc:r.first_focus_utc,peakPressureUtc:r.peak_pressure_utc,pressureAvgPct:r.pressure_avg_pct,
+  avgDistractionEpisodeDurationSeconds:r.avg_distraction_duration_seconds,contextSwitchCount:r.context_switch_count,
+  preLongestDistractionFocusSeconds:0,missingFields:['gaming','contextSwitches'],topApps:storedTopApps(r.top_apps),
+  goal:r.goal,middayAnswer:r.midday_answer,isServerFallback:true};
+}
+/** Server-side fallback for the daily digest when the desktop agent was offline at its send window. */
+export async function runDailyDigestFallbackOnD1(db:D1Database,env:Env,now=new Date()):Promise<{sent:number;skipped:number;failed:number}>{
+ const dubaiToday=new Date(now.getTime()+4*60*60*1000);
+ dubaiToday.setUTCDate(dubaiToday.getUTCDate()-1);
+ const dateLocal=dubaiToday.toISOString().slice(0,10);
+ const result=await db.prepare('SELECT * FROM daily_stats WHERE date_local=? AND tracked_seconds>=3600 ORDER BY account_id')
+  .bind(dateLocal).all<FallbackStatsRow>();
+ let sent=0,skipped=0,failed=0;
+ for(const stats of result.results??[]){
+  const accountId=stats.account_id;
+  try{
+   if(await wasDigestSentForAccountOnD1(db,accountId,dateLocal)){skipped++;continue;}
+   const profile=await getAccount(db,accountId);
+   if(!profile?.primaryEmail){skipped++;continue;}
+   const claimed=await claimDailyDigestSendOnD1(db,accountId,dateLocal,'server-cron',now);
+   if(!claimed){skipped++;continue;}
+   const payload=fallbackPayload(stats,now),history=await getUserHistoryOnD1(db,accountId);
+   const base=(env.PORTA_PUBLIC_BASE_URL??'https://reporta-control-plane-staging.workers.dev').replace(/\/$/,'');
+   const {subject,html}=await buildDigestEmail(payload,base+'/launch',history,profile.firstName??null,db,env.ANTHROPIC_API_KEY??'');
+   const delivered=await sendEmail(env,profile.primaryEmail,subject,html);
+   await finishDailyDigestSendOnD1(db,accountId,dateLocal,delivered,delivered?null:'send_failed',now);
+   await appendDigestLogEntryOnD1(db,{machineId:'server-cron',accountId,dateLocal,trackedSeconds:stats.tracked_seconds,
+    fired:delivered,failureReason:delivered?null:'send_failed',sentAtUtc:now.toISOString()});
+   if(delivered){sent++;await recomputeUserHistoryOnD1(db,accountId);}else failed++;
+  }catch{failed++;}
+ }
+ return {sent,skipped,failed};
+}
