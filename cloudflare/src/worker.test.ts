@@ -73,4 +73,24 @@ describe('Cloudflare Worker entry point', () => {
     expect(result.status).toBe(503);
     expect(await result.text()).not.toContain('sensitive database detail');
   });
+  it('accepts and persists valid device-authenticated action events in log mode', async () => {
+    const event = {
+      machineId: 'machine-1', userName: 'Person', interventionId: 'intervention-1',
+      action: 'short_break', actionCategory: 'break', decisionState: 'approved',
+      executionState: 'completed', verifiedState: 'verified',
+      timestampUtc: '2026-12-23T08:00:00.000Z', policyId: 'policy-1'
+    };
+    const db = makeDb(null);
+    const result = await worker.fetch(
+      new Request('https://staging.example/api/agent/action-events', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify([event])
+      }),
+      { DB: db, PORTA_DEVICE_AUTH_MODE: 'log' }
+    );
+    expect(result.status).toBe(202);
+    await expect(result.json()).resolves.toEqual({ accepted: true, count: 1 });
+    expect(db.prepare).toHaveBeenCalled();
+  });
+
 });
