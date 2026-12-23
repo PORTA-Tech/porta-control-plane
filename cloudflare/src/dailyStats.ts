@@ -65,3 +65,40 @@ export async function upsertDailyStatsOnD1(db:D1Database, accountId:string, body
     normalizeGoalText(body.goal),normalizeMiddayAnswer(body.middayAnswer)).run();
   return true;
 }
+
+export interface DailyStatsOnD1 {
+  accountId: string; dateLocal: string; dayOfWeek: number; trackedSeconds: number; focusSeconds: number;
+  focusPct: number; focusScore: number; longestStreakSeconds: number; distractionSeconds: number;
+  distractionCount: number; avgDistractionDurationSeconds: number; contextSwitchCount: number;
+  overloadEvents: number; breaksTaken: number; breaksSuggested: number; socialMediaLoops: number;
+  socialMediaSeconds: number; awaySeconds: number; pressureAvgPct: number; firstFocusUtc: string | null;
+  peakPressureUtc: string | null; mostDistractedHour: number | null;
+  topApps: Array<{label:string;seconds:number;category:number}>; goal: string | null; middayAnswer: string | null;
+  labelsToday: number; labelsThisWeek: number; labelsByTarget: Array<{target:string;count:number;net:number}>;
+  promptsShownToday: number; promptsAnsweredToday: number; promptsShownThisWeek: number; promptsAnsweredThisWeek: number;
+}
+export async function listDailyStatsForAccountOnD1(db: D1Database, accountId: string, limitDays = 90): Promise<DailyStatsOnD1[]> {
+  const limit = Math.max(1, Math.min(Math.trunc(limitDays) || 90, 90));
+  const result = await db.prepare(`SELECT * FROM daily_stats WHERE account_id = ? ORDER BY date_local DESC LIMIT ?`)
+    .bind(accountId, limit).all<Record<string, unknown>>();
+  return (result.results ?? []).map(row => ({
+    accountId: String(row.account_id ?? accountId), dateLocal: String(row.date_local ?? ''),
+    dayOfWeek: num(row.day_of_week), trackedSeconds: num(row.tracked_seconds), focusSeconds: num(row.focus_seconds),
+    focusPct: num(row.focus_pct), focusScore: num(row.focus_score), longestStreakSeconds: num(row.longest_streak_seconds),
+    distractionSeconds: num(row.distraction_seconds), distractionCount: num(row.distraction_count),
+    avgDistractionDurationSeconds: num(row.avg_distraction_duration_seconds), contextSwitchCount: num(row.context_switch_count),
+    overloadEvents: num(row.overload_events), breaksTaken: num(row.breaks_taken), breaksSuggested: num(row.breaks_suggested),
+    socialMediaLoops: num(row.social_media_loops), socialMediaSeconds: num(row.social_media_seconds),
+    awaySeconds: num(row.away_seconds), pressureAvgPct: num(row.pressure_avg_pct),
+    firstFocusUtc: typeof row.first_focus_utc === 'string' ? row.first_focus_utc : null,
+    peakPressureUtc: typeof row.peak_pressure_utc === 'string' ? row.peak_pressure_utc : null,
+    mostDistractedHour: typeof row.most_distracted_hour === 'number' ? row.most_distracted_hour : null,
+    topApps: topApps(typeof row.top_apps === 'string' ? (() => { try { return JSON.parse(row.top_apps as string); } catch { return []; } })() : row.top_apps),
+    goal: typeof row.goal === 'string' ? row.goal : null,
+    middayAnswer: typeof row.midday_answer === 'string' ? row.midday_answer : null,
+    labelsToday: num(row.labels_today), labelsThisWeek: num(row.labels_this_week),
+    labelsByTarget: labelsByTarget(typeof row.labels_by_target === 'string' ? (() => { try { return JSON.parse(row.labels_by_target as string); } catch { return []; } })() : row.labels_by_target),
+    promptsShownToday: num(row.prompts_shown_today), promptsAnsweredToday: num(row.prompts_answered_today),
+    promptsShownThisWeek: num(row.prompts_shown_week), promptsAnsweredThisWeek: num(row.prompts_answered_week)
+  }));
+}
