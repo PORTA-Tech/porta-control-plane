@@ -5,7 +5,7 @@ import { handleAuth } from './src/auth.js';
 import { handleIdentity } from './src/identity.js';
 import { requireDeviceAuth, attachDeviceIdentity, allowDeviceAccountAccess } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
-import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } from './src/machineSummaries.js';
+import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice, appendUptimeSampleOnD1 } from './src/machineSummaries.js';
 import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
 import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
 import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.js';
@@ -296,6 +296,7 @@ export default {
         };
         await reconcileSummaryDevice(env.DB, payload, trusted);
         await saveMachineSummary(env.DB, payload);
+        await appendUptimeSampleOnD1(env.DB,payload);
         return response(JSON.stringify({ accepted: true, machineId: payload.machineId, reportedAtUtc: payload.reportedAtUtc }), 202, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
