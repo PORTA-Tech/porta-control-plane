@@ -64,6 +64,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/agent/categories/resolve` for D1-backed coarse app-category lookup and pending queue
 - `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
 - `POST /api/agent/machine-summary` for validated machine inventory, D1 summary upsert, throttled uptime samples, and trusted machine-install/active-day/activation growth processing (operator read surfaces and full DTO parity remain outstanding)
+- `POST /api/agent/action-events` for device-authenticated, idempotent action-event writes with per-batch device-profile reconciliation
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
 - `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/reauth`, `PATCH /api/auth/profile`, `POST /api/auth/change-password`, `POST /api/auth/forgot-password/reset`, and `GET /api/auth/access-help`, plus `GET /api/auth/users`
 - Admin-only `POST /api/auth/admin/signup-code`, `POST /api/auth/admin/password-reset-code`, and `GET /api/auth/admin/codes`
