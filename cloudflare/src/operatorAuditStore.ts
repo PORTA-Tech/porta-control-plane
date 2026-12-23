@@ -634,7 +634,7 @@ export async function transitionRolloutStateOnD1(
     changed: !idempotent, idempotent
   };
   const state: RolloutRuntimeStateOnD1 = {
-    state: next, cooldownUntilUtc: current.cooldownUntilUtc, updatedAtUtc: atUtc
+    state: next, cooldownUntilUtc: current.state === 'COOLDOWN' && next === 'IDLE' ? null : current.cooldownUntilUtc, updatedAtUtc: atUtc
   };
   if (!db.batch) throw new Error('D1 batch support is required for rollout transitions');
   const statements = [
@@ -650,7 +650,7 @@ export async function transitionRolloutStateOnD1(
       VALUES ('current', ?, ?, ?)
       ON CONFLICT(state_id) DO UPDATE SET rollout_state = excluded.rollout_state,
         cooldown_until_utc = excluded.cooldown_until_utc, updated_at_utc = excluded.updated_at_utc`)
-      .bind(next, current.cooldownUntilUtc, atUtc));
+      .bind(next, state.cooldownUntilUtc, atUtc));
   }
   const results = await db.batch(statements);
   if (results.some(result => !result.success)) throw new Error('Rollout transition transaction failed');
@@ -658,4 +658,12 @@ export async function transitionRolloutStateOnD1(
     from: current.state, to: next, reason, idempotent
   });
   return { ok: true, state, transition };
+}
+
+export async function clearExpiredRolloutCooldownOnD1(db: D1Database): Promise<void> {
+  const state = await getRolloutRuntimeStateOnD1(db);
+  if (!state.cooldownUntilUtc) return;
+  const expiry = Date.parse(state.cooldownUntilUtc);
+  if (!Number.isFinite(expiry) || Date.now() < expiry) return;
+  await transitionRolloutStateOnD1(db, 'IDLE', 'system', 'cooldown_elapsed');
 }
