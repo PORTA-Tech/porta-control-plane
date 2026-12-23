@@ -166,7 +166,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const state = await getConfigRuntimeStateOnD1(db);
     const current = ledger.find(item => item.configSeq === state.currentConfigSeq);
     const requestedSeq = Number(url.searchParams.get('targetConfigSeq'));
-    const hasRequestedTarget = Number.isInteger(requestedSeq);
+    const hasRequestedTarget = url.searchParams.has('targetConfigSeq') && Number.isInteger(requestedSeq);
     const target = (hasRequestedTarget ? ledger.find(item => item.configSeq === requestedSeq) : undefined)
       ?? [...ledger].sort((a, b) => b.configSeq - a.configSeq).find(item => item.configSeq !== state.currentConfigSeq)
       ?? current;
