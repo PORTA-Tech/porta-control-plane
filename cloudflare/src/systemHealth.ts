@@ -345,7 +345,7 @@ async function deriveStreamState(db: D1Database, nowMs: number): Promise<{
   latestAgeSeconds: number | null;
   coveragePct: number;
   reportingMachines: number;
-} {
+}> {
   const presences = await listPresenceOnD1(db);
   const latestHeartbeatMs = presences.reduce<number | null>((latest, row) => {
     const parsed = Date.parse(row.lastHeartbeatUtc);
