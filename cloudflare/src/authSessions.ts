@@ -137,3 +137,54 @@ export async function revokeAuthSessionFamilyRecords(
   `).bind(revokedAtUtc, revokedAtUtc, refreshFamilyId).run();
   return result.meta?.changes ?? 0;
 }
+
+export interface UpdateAuthSessionRecordInput {
+  session_id: string;
+  account_id?: string;
+  role?: AuthRole;
+  display_name?: string;
+  avatar_url?: string | null;
+  auth_provider?: AuthProvider | null;
+  issued_at_utc?: string;
+  expires_at_utc?: string;
+  reauth_expires_at_utc?: string;
+  revoked_at_utc?: string | null;
+  updated_at_utc?: string;
+}
+
+export async function updateAuthSessionRecord(
+  db: D1Database,
+  input: UpdateAuthSessionRecordInput
+): Promise<StoredAuthSessionRecord | null> {
+  const existing = await db.prepare(`
+    SELECT ${SESSION_COLUMNS} FROM auth_sessions WHERE session_id = ? LIMIT 1
+  `).bind(input.session_id).first<AuthSessionRow>();
+  if (!existing) return null;
+
+  const updatedAt = input.updated_at_utc ?? new Date().toISOString();
+  const result = await db.prepare(`
+    UPDATE auth_sessions SET
+      account_id = ?, role = ?, display_name = ?, avatar_url = ?, auth_provider = ?,
+      issued_at_utc = ?, expires_at_utc = ?, reauth_expires_at_utc = ?,
+      revoked_at_utc = ?, updated_at_utc = ?
+    WHERE session_id = ?
+  `).bind(
+    input.account_id ?? existing.account_id,
+    input.role ?? existing.role,
+    input.display_name ?? existing.display_name,
+    input.avatar_url === undefined ? existing.avatar_url : input.avatar_url,
+    input.auth_provider === undefined ? existing.auth_provider : input.auth_provider,
+    input.issued_at_utc ?? existing.issued_at_utc,
+    input.expires_at_utc ?? existing.expires_at_utc,
+    input.reauth_expires_at_utc ?? existing.reauth_expires_at_utc,
+    input.revoked_at_utc === undefined ? existing.revoked_at_utc : input.revoked_at_utc,
+    updatedAt,
+    input.session_id
+  ).run();
+
+  if ((result.meta?.changes ?? 0) < 1) return null;
+  const updated = await db.prepare(`
+    SELECT ${SESSION_COLUMNS} FROM auth_sessions WHERE session_id = ? LIMIT 1
+  `).bind(input.session_id).first<AuthSessionRow>();
+  return updated ? mapRow(updated) : null;
+}
