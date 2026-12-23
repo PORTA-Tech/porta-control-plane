@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { generateKeyPairSync } from 'node:crypto';
+import type { D1Database, D1PreparedStatement } from './sentReports.js';
+import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './policyEngine.js';
+
+function database() {
+  let stateJson: string | null = null;
+  const commands: Record<string, unknown>[] = [];
+  const traces: Record<string, unknown>[] = [];
+  const metrics = new Map<string, number>();
+  const audit: Record<string, unknown>[] = [];
+  const db = {
+    prepare(sql: string) {
+      let values: unknown[] = [];
+      const statement = {
+        bind(...args: unknown[]) { values = args; return statement; },
+        async first<T>() {
+          if (sql.includes('FROM policy_engine_runtime_state')) {
+            return (stateJson ? { state_json: stateJson } : null) as T | null;
+          }
+          return null;
+        },
+        async all<T>() { return { success: true, results: [] as T[] }; },
+        async run() {
+          if (sql.includes('INSERT INTO policy_engine_runtime_state')) stateJson = String(values[0]);
+          else if (sql.includes('INSERT INTO signed_intervention_commands')) commands.push(JSON.parse(String(values[10])) as Record<string, unknown>);
+          else if (sql.includes('INSERT OR IGNORE INTO audit_decision_traces')) traces.push({
+            trace_id: values[0], signature_json: values[12], action_decision: values[8]
+          });
+          else if (sql.includes('INSERT INTO audit_metrics')) {
+            const key = String(values[0]); metrics.set(key, Number(values[2]));
+          } else if (sql.includes('UPDATE audit_metrics')) {
+            const key = String(values[0]); metrics.set(key, (metrics.get(key) ?? 0) + Number(values[1]));
+          } else if (sql.includes('INSERT INTO operator_audit_events')) audit.push({ action: values[2], actor: values[1] });
+          else if (sql.includes('INSERT INTO audit_outbox')) audit.push({ topic: values[2] });
+          return { success: true, meta: { changes: 1 } };
+        }
+      };
+      return statement as unknown as D1PreparedStatement;
+    }
+  } as unknown as D1Database;
+  return { db, commands, traces, metrics, audit, getState: () => stateJson };
+}
+function signingKey() {
+  const pair = generateKeyPairSync('ed25519');
+  return pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+}
+const cpuRequest = (timestamp: string, extra: Record<string, unknown> = {}) => ({
+  environment: 'prod', service: 'payments-api', region: 'us-east-1', timestamp,
+  metrics: [{ schema_name: 'control.telemetry.metric', metric_name: 'cpu_usage_percent',
+    aggregation: 'p95' as const, window_seconds: 60, value: 95 }],
+  ...extra
+});
+
+describe('Cloudflare D1 policy engine', () => {
+  it('evaluates, applies limits, persists state, and signs commands and decision traces', async () => {
+    const { db, commands, traces, audit } = database();
+    const result = await evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), signingKey());
+    expect(result.triggered_policy_ids_in_order).toEqual(['018f9b74-ff6a-7b10-baa1-6f4e77a2d901']);
+    expect(result.signed_commands[0]).toMatchObject({
+      action: 'scale_horizontal', parameters: { desired_replicas: 10 }, state_version: 1,
+      signature: { algorithm: 'Ed25519', key_id: 'cp-root-key-01' }
+    });
+    expect(result.signed_commands[0]?.signature.signature).not.toBe('');
+    expect(commands).toHaveLength(1);
+    expect(JSON.parse(String(traces[0]?.signature_json)).signature).not.toBe('');
+    expect(audit).toHaveLength(2);
+    await expect(getPolicyEngineStateOnD1(db, 'prod', 'payments-api')).resolves.toMatchObject({ replicas: 10, version: 1 });
+  });
+
+  it('enforces cooldown and the kill switch without issuing another command', async () => {
+    const { db, commands } = database();
+    const key = signingKey();
+    await evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), key);
+    const cooldown = await evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:01:00.000Z'), key);
+    expect(cooldown.blocked_policy_ids).toContain('018f9b74-ff6a-7b10-baa1-6f4e77a2d901');
+    expect(commands).toHaveLength(1);
+    const killed = await evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:10:00.000Z', { kill_switch_enabled: false }), key);
+    expect(killed.signed_commands).toHaveLength(0);
+    expect(commands).toHaveLength(1);
+  });
+
+  it('fails closed when the signing key is missing and does not persist runtime state', async () => {
+    const { db, commands, getState } = database();
+    await expect(evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), '')).rejects.toThrow('private key is not configured');
+    expect(commands).toHaveLength(0);
+    expect(getState()).toBeNull();
+  });
+});
