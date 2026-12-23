@@ -79,6 +79,12 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/config/ledger' && method === 'GET') {
+    if (!['operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    return json(await readConfigLedgerOnD1(db));
+  }
   if (url.pathname === '/v1/security/sensitive-policy' && method === 'GET') {
     if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
