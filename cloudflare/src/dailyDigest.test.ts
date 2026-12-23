@@ -1,6 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {handleDailyDigest} from './dailyDigest.js';
-import type {D1Database} from './sentReports.js';
+import type {D1Database,D1PreparedStatement} from './sentReports.js';
 const db:D1Database={prepare:()=>{throw new Error('database should not be queried for rejected requests');}};
 function request(body:Record<string,unknown>){return new Request('https://staging.example/api/agent/daily-digest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});}
 afterEach(()=>vi.useRealTimers());
