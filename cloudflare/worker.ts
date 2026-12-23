@@ -4,6 +4,10 @@ import { handleReports } from './src/reports.js';
 
 interface Env {
   DB: D1Database;
+  RESEND_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
+  PORTA_PUBLIC_BASE_URL?: string;
+  PORTA_DEVICE_AUTH_MODE?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -40,7 +44,34 @@ export default {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
 
-    if (method === 'POST' && url.pathname === '/api/device/register') {\n      let body: unknown;\n      try { body = await request.json(); } catch { body = null; }\n      const payload = parseDeviceRegistrationRequest(body);\n      if (!payload) {\n        return response(JSON.stringify({ error_code: 'VALIDATION_ERROR', message: 'Invalid device registration payload.' }), 400, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n      try {\n        const result = await registerDeviceOnD1({\n          db: env.DB, payload,\n          sourceIp: request.headers.get('cf-connecting-ip'),\n          userAgent: request.headers.get('user-agent')\n        });\n        return response(JSON.stringify(result.deviceSecret\n          ? { ...result.value, deviceSecret: result.deviceSecret }\n          : result.value), 200, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      } catch {\n        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n    }\n\n    if (method === 'POST' && ['/api/device/link-account','/api/device/unlink-account','/api/device/issue-credential'].includes(url.pathname)) {
+    if (method === 'POST' && url.pathname === '/api/device/register') {
+      let body: unknown;
+      try { body = await request.json(); } catch { body = null; }
+      const payload = parseDeviceRegistrationRequest(body);
+      if (!payload) {
+        return response(JSON.stringify({ error_code: 'VALIDATION_ERROR', message: 'Invalid device registration payload.' }), 400, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+      try {
+        const result = await registerDeviceOnD1({
+          db: env.DB, payload,
+          sourceIp: request.headers.get('cf-connecting-ip'),
+          userAgent: request.headers.get('user-agent')
+        });
+        return response(JSON.stringify(result.deviceSecret
+          ? { ...result.value, deviceSecret: result.deviceSecret }
+          : result.value), 200, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    if (method === 'POST' && ['/api/device/link-account','/api/device/unlink-account','/api/device/issue-credential'].includes(url.pathname)) {
       const auth = request.headers.get('authorization') ?? '';
       const token = /^Bearer\\s+(.+)$/i.exec(auth)?.[1]?.trim();
       if (!token) return response(JSON.stringify({error:'unauthorized',error_code:'SESSION_REQUIRED'}),401,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
