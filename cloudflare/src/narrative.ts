@@ -45,6 +45,7 @@ async function loadEnrichment(db:D1Database,accountId:string,dateLocal:string):P
   ...(history&&history.days_of_data>=5?{daysOfData:history.days_of_data,focusTrend:history.focus_trend}:{})};
 }
 export async function buildNarrativeLineOnD1(db:D1Database,apiKey:string,accountId:string,dateLocal:string,kind:NarrativeKind,situation:Record<string,unknown>,fetchImpl:typeof fetch=fetch):Promise<string|null>{
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(accountId))return null;
  const cacheable=!kind.startsWith('reply_');
  if(cacheable){const cached=await db.prepare('SELECT line FROM narrative_line_cache WHERE account_id=? AND date_local=? AND kind=? LIMIT 1').bind(accountId,dateLocal,kind).first<{line:string}>();if(cached?.line)return cached.line;}
  if(!apiKey.trim())return null;
