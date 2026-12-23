@@ -6,6 +6,7 @@ on:
     paths:
       - "cloudflare/**"
       - "src/store/authUserStore.ts"
+      - "src/store/fleetPersistence.ts"
       - "package.json"
       - "tsconfig.json"
       - ".github/workflows/cloudflare-migration-check.yml"
