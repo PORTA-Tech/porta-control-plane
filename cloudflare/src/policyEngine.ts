@@ -165,7 +165,7 @@ async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluati
   const metric=request.metrics.find(m=>m.schema_name===p.trigger.schema_name&&m.metric_name===p.trigger.metric_name&&m.aggregation===p.trigger.aggregation&&m.window_seconds===p.trigger.window_seconds);
   const key=serviceKey(p.resource_scope.environment,p.resource_scope.service),svc=state.services[key];
   const snap=metric?{[metric.metric_name]:metric.value,[metric.aggregation+'_window']:metric.window_seconds}:{missing_metric:true};
-  const condition=!!metric&&compare(metric.value,p.condition.operator,p.condition.threshold);
+  const condition=!!svc&&!!metric&&compare(metric.value,p.condition.operator,p.condition.threshold);
   const runtime=state.policies[p.policy_id]??{last_trigger_at:null,trigger_timestamps:[]};
   runtime.trigger_timestamps=prune(nowMs,runtime.trigger_timestamps,3600000);state.policies[p.policy_id]=runtime;
   let decision:'blocked'|'skip'|'cooldown'|'intervene'='intervene',reason='';
