@@ -37,3 +37,23 @@ export async function appendMachineActionEventOnD1(db: D1Database, event: Machin
       event.timestampUtc, event.appliedAtUtc ?? null, event.errorCode ?? null, event.policyId,
       event.whatChanged ?? null, event.howToUndo ?? null, JSON.stringify(event)).run();
 }
+
+export async function listMachineActionEventsForMachineOnD1(db: D1Database, machineId: string, limit = 100): Promise<MachineActionEvent[]> {
+  const boundedLimit = Math.max(1, Math.min(Math.trunc(limit) || 100, 1000));
+  const result = await db.prepare(`SELECT payload_json FROM machine_action_events
+    WHERE machine_id = ? ORDER BY timestamp_utc DESC, id DESC LIMIT ?`)
+    .bind(machineId, boundedLimit).all<{ payload_json: string }>();
+  return (result.results ?? []).flatMap(row => {
+    try { const parsed = JSON.parse(row.payload_json) as unknown; return parsed && typeof parsed === 'object' ? [parsed as MachineActionEvent] : []; }
+    catch { return []; }
+  });
+}
+export async function listRecentMachineActionEventsOnD1(db: D1Database, limit = 100): Promise<MachineActionEvent[]> {
+  const boundedLimit = Math.max(1, Math.min(Math.trunc(limit) || 100, 1000));
+  const result = await db.prepare(`SELECT payload_json FROM machine_action_events
+    ORDER BY timestamp_utc DESC, id DESC LIMIT ?`).bind(boundedLimit).all<{ payload_json: string }>();
+  return (result.results ?? []).flatMap(row => {
+    try { const parsed = JSON.parse(row.payload_json) as unknown; return parsed && typeof parsed === 'object' ? [parsed as MachineActionEvent] : []; }
+    catch { return []; }
+  });
+}
