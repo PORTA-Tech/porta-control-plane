@@ -3,7 +3,11 @@
   "name": "reporta-control-plane-staging",
   "main": "worker.ts",
   "compatibility_date": "2026-12-23",
-  "workers_dev": true,\n  "vars": {\n    "PORTA_DEVICE_AUTH_MODE": "log",\n    "PORTA_PUBLIC_BASE_URL": "https://reporta-control-plane-staging.insideporta2.workers.dev"\n  },
+  "workers_dev": true,
+  "vars": {
+    "PORTA_DEVICE_AUTH_MODE": "log",
+    "PORTA_PUBLIC_BASE_URL": "https://reporta-control-plane-staging.insideporta2.workers.dev"
+  },
   "observability": {
     "enabled": true
   },
