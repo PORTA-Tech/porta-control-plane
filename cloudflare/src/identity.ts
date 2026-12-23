@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -79,7 +79,7 @@ function parseBearer(request: Request): string | null {
   return match?.[1]?.trim() || null;
 }
 
-export async function handleIdentity(request: Request, db: D1Database, env: { CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string } = {}): Promise<Response | null> {
+export async function handleIdentity(request: Request, db: D1Database, env: { CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string } = {}): Promise<Response | null> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   if (!url.pathname.startsWith('/v1/')) return null;
@@ -100,6 +100,25 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/config/submit' && method === 'POST') {
+    if (effectiveRole !== 'operator') {
+      await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'config.submit', 'role_denied');
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole,
+        message: 'You do not have permission to execute this action.' }, 403);
+    }
+    if (!requiresRecentReauth()) {
+      await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'config.submit', 'reauth_required');
+      return json({ error_code: 'REAUTH_REQUIRED', required_role: 'operator', user_role: effectiveRole,
+        message: 'Re-authentication is required for this sensitive action.' }, 403);
+    }
+    let envelope: Record<string, unknown> = {};
+    try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) envelope = parsed as Record<string, unknown>; }
+    catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+    const result = await applySignedConfigOnD1(db, envelope as never, user.user_id, env);
+    const status = !result.reason ? 202 : result.reason === 'config_seq_not_monotonic' ? 409
+      : ['issuer_untrusted', 'signature_invalid', 'algorithm_unsupported'].includes(result.reason) ? 403 : 400;
+    return json(result, status);
+  }
   if (url.pathname === '/v1/config/current' && method === 'GET') {
     if (!['operator', 'admin'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
