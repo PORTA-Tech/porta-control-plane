@@ -62,6 +62,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
 - `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/reauth`, `PATCH /api/auth/profile`, `POST /api/auth/change-password`, `POST /api/auth/forgot-password/reset`, and `GET /api/auth/access-help`, plus `GET /api/auth/users`
 - Admin-only `POST /api/auth/admin/signup-code`, `POST /api/auth/admin/password-reset-code`, and `GET /api/auth/admin/codes`
+- `/v1/me`, `/v1/me/profile`, `/v1/me/organizations`, `/v1/me/devices`, and self-service device revoke/unlink
 
 Unported endpoints fail closed with HTTP 501. This list is a partial migration, not route parity with Express. Account workspace/legal-consent creation and broader RBAC/admin user-management routes remain incomplete.
 
