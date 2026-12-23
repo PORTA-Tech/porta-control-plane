@@ -5,7 +5,7 @@ import { handleAuth } from './src/auth.js';
 import { handleIdentity } from './src/identity.js';
 import { requireDeviceAuth, attachDeviceIdentity, allowDeviceAccountAccess } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
-import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice, appendUptimeSampleOnD1 } from './src/machineSummaries.js';
+import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice, appendUptimeSampleOnD1, reconcileActionEventDeviceOnD1 } from './src/machineSummaries.js';
 import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
 import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
 import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.js';
@@ -361,7 +361,16 @@ export default {
             'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
           });
         }
-        for (const event of events) await appendMachineActionEventOnD1(env.DB, event);
+        const seenDeviceIds = new Set<string>();
+        for (const event of events) {
+          const deviceId = typeof event.deviceId === 'string' ? event.deviceId.trim() : '';
+          if (deviceId && !seenDeviceIds.has(deviceId)) {
+            await reconcileActionEventDeviceOnD1(env.DB,{deviceId,machineName:event.machineId,
+              reportedAtUtc:event.timestampUtc,accountId:event.accountId,orgId:event.orgId});
+            seenDeviceIds.add(deviceId);
+          }
+          await appendMachineActionEventOnD1(env.DB, event);
+        }
         return response(JSON.stringify({ accepted: true, count: events.length }), 202, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
