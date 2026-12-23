@@ -123,12 +123,39 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     if (!['operator', 'admin'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
     }
-    const ledger = await readConfigLedgerOnD1(db);
-    const current = ledger.at(-1);
+    const state = await getConfigRuntimeStateOnD1(db);
     return json({
-      configSeq: current?.configSeq ?? 0,
-      configVersion: current?.configVersion ?? '',
-      appliedAtUtc: current?.appliedAtUtc ?? null
+      configSeq: state.currentConfigSeq,
+      configVersion: state.currentConfigVersion,
+      appliedAtUtc: state.appliedAtUtc ?? null
+    });
+  }
+  if (url.pathname === '/v1/config/integrity-active' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    const ledger = await readConfigLedgerOnD1(db);
+    const state = await getConfigRuntimeStateOnD1(db);
+    const current = ledger.find(item => item.configSeq === state.currentConfigSeq);
+    const previous = state.previousConfigSeq === undefined || state.previousConfigSeq === null
+      ? undefined : ledger.find(item => item.configSeq === state.previousConfigSeq);
+    const currentPayload = current?.payload && typeof current.payload === 'object'
+      ? current.payload as Record<string, unknown> : {};
+    const previousPayload = previous?.payload && typeof previous.payload === 'object'
+      ? previous.payload as Record<string, unknown> : {};
+    const expiresAt = state.currentConfigExpiresAtUtc ?? state.appliedAtUtc ?? new Date().toISOString();
+    const expiresMs = Date.parse(expiresAt);
+    const expiryCountdownSeconds = Number.isFinite(expiresMs) ? Math.max(0, Math.floor((expiresMs - Date.now()) / 1000)) : 0;
+    const signatureValidity = state.currentConfigSignatureValid ?? false;
+    const integrityStatus = !signatureValidity || !Number.isFinite(expiresMs) || expiresMs <= Date.now()
+      ? 'invalid_or_expired' : expiryCountdownSeconds <= 15 * 60 ? 'expiry_approaching' : 'verified';
+    return json({
+      config_seq: state.currentConfigSeq, config_version: state.currentConfigVersion,
+      issuer: state.currentConfigIssuerId ?? current?.issuerId ?? 'unknown',
+      signature_validity: signatureValidity, expires_at_utc: expiresAt,
+      expiry_countdown_seconds: expiryCountdownSeconds, hash_fingerprint: current?.hash ?? '',
+      full_diff_from_previous: diffConfigPayloads(previousPayload, currentPayload),
+      integrity_status: integrityStatus
     });
   }
   if (url.pathname === '/v1/config/diff-preview' && method === 'GET') {
@@ -136,11 +163,13 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
     }
     const ledger = await readConfigLedgerOnD1(db);
-    const current = ledger.at(-1);
+    const state = await getConfigRuntimeStateOnD1(db);
+    const current = ledger.find(item => item.configSeq === state.currentConfigSeq);
     const requestedSeq = Number(url.searchParams.get('targetConfigSeq'));
-    const target = Number.isInteger(requestedSeq) && url.searchParams.has('targetConfigSeq')
-      ? ledger.find(item => item.configSeq === requestedSeq)
-      : [...ledger].reverse().find(item => item.configSeq !== current?.configSeq) ?? current;
+    const hasRequestedTarget = Number.isInteger(requestedSeq);
+    const target = (hasRequestedTarget ? ledger.find(item => item.configSeq === requestedSeq) : undefined)
+      ?? [...ledger].sort((a, b) => b.configSeq - a.configSeq).find(item => item.configSeq !== state.currentConfigSeq)
+      ?? current;
     const currentPayload = current?.payload && typeof current.payload === 'object'
       ? current.payload as Record<string, unknown> : {};
     const targetPayload = target?.payload && typeof target.payload === 'object'
