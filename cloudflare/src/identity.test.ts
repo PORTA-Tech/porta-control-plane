@@ -218,7 +218,7 @@ describe('D1 identity self-service routes', () => {
       eventId: 'event-1', actorId: user.user_id, action: 'rbac.assign',
       target: 'rbac.assignment', occurredAtUtc: '2026-12-23T08:00:00.000Z'
     }]);
-    const response = await handleIdentity(request('/v1/audit/events?limit=25'), db);
+    const response = await handleIdentity(request('/v1/audit/rollout-events?limit=25'), db);
     expect(response?.status).toBe(200);
     await expect(response?.json()).resolves.toMatchObject([{ eventId: 'event-1', action: 'rbac.assign' }]);
     expect(mocks.listOperatorAuditEventsOnD1).toHaveBeenCalledWith(db, 25);
