@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -191,6 +191,28 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
       return json({ ok: true, removed });
     }
     return json({ error: 'Route not yet migrated' }, 501);
+  }
+  if (url.pathname === '/v1/audit/alerts' && method === 'GET') {
+    if (!['auditor', 'admin', 'operator'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'auditor', user_role: effectiveRole }, 403);
+    }
+    const rawLimit = Number(url.searchParams.get('limit') ?? 200);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(5000, Math.trunc(rawLimit))) : 200;
+    const includeHistory = (url.searchParams.get('include_history') ?? 'false').toLowerCase() === 'true';
+    return json(includeHistory
+      ? await readAuditAlertHistoryOnD1(db, limit)
+      : await readActiveAuditAlertsOnD1(db, limit));
+  }
+  const resolveAlertMatch = /^\/v1\/audit\/alerts\/([a-z0-9]+)\/resolve$/.exec(url.pathname);
+  if (resolveAlertMatch && method === 'POST') {
+    if (!['admin', 'operator'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    const alertId = (resolveAlertMatch[1] ?? '').trim();
+    if (!alertId) return json({ error: 'alert_id_required' }, 400);
+    const resolved = await resolveAuditAlertOnD1(db, alertId);
+    if (!resolved) return json({ error: 'alert_not_found' }, 404);
+    return json(resolved);
   }
   if (url.pathname === '/v1/audit/outbox/dispatch' && method === 'POST') {
     if (effectiveRole !== 'admin') {
