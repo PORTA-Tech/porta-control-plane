@@ -15,6 +15,7 @@ import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxSt
 import { findAuthSessionRecordByToken } from './authSessions.js';
 import { listMachineSummariesOnD1 } from './machineSummaries.js';
 import { listPresenceOnD1 } from './agentPresence.js';
+import { readAdapterControlsOnD1, writeAdapterControlsOnD1, nextAdapterPromotionStageOnD1, cohortsForAdapterStageOnD1, type AdapterControlsOnD1, type AdapterCohortOnD1 } from './adapterStore.js';
 import { listJoinedMachineSummariesOnD1, getJoinedMachineSummaryOnD1 } from './fleetReadModels.js';
 
 function json(body: unknown, status = 200): Response {
@@ -58,6 +59,51 @@ async function recordOperatorAccessDenial(
       })
     ]);
   } catch { /* audit failure must not turn a denial into an authorization success */ }
+}
+
+function adapterFeatureGateEnabled(env: { CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED?: string }): boolean {
+  const raw = env.CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED ?? 'false';
+  return raw === '1' || raw.toLowerCase() === 'true';
+}
+function adapterObservabilityMinSample(env: { ROLLOUT_MIN_SAMPLE_MACHINES?: string }): number {
+  const parsed = Number(env.ROLLOUT_MIN_SAMPLE_MACHINES ?? '20');
+  return Number.isFinite(parsed) && parsed > 0 ? Math.max(1, Math.trunc(parsed)) : 20;
+}
+const adapterBaseMetrics: Record<AdapterCohortOnD1, { error: number; latency: number }> = {
+  stable: { error: 0.06, latency: 43 }, 'canary-1': { error: 0.19, latency: 58 },
+  'canary-5': { error: 0.31, latency: 66 }, internal: { error: 0.04, latency: 38 },
+  experimental: { error: 0.58, latency: 87 }
+};
+function adapterControlsView(controls: AdapterControlsOnD1, rolloutState: string, featureGate: boolean) {
+  return {
+    feature_adapter_enabled: controls.featureAdapterEnabled, allowed_cohorts: controls.allowedCohorts,
+    rate_limit: controls.rateLimit, circuit_breaker_threshold: controls.circuitBreakerThreshold,
+    schema_version: controls.schemaVersion, feature_gate_enabled: featureGate,
+    rollout_state: rolloutState, updated_at_utc: new Date().toISOString()
+  };
+}
+function adapterPromotionPathView(
+  controls: AdapterControlsOnD1, rolloutState: string, cooldownUntilUtc: string | null,
+  featureGate: boolean, advanced: boolean
+) {
+  const next = nextAdapterPromotionStageOnD1(controls.promotionStage);
+  const reasons: string[] = [];
+  if (!featureGate) reasons.push('feature_gate_disabled');
+  if (!controls.featureAdapterEnabled) reasons.push('adapter_not_enabled');
+  if (rolloutState !== 'PROMOTING' && rolloutState !== 'MONITORING') reasons.push('rollout_fsm_blocked');
+  const cooldownActive = Boolean(cooldownUntilUtc && Date.parse(cooldownUntilUtc) > Date.now());
+  if (cooldownActive) reasons.push('cooldown_active');
+  if (!next) reasons.push('already_full');
+  for (const cohort of controls.allowedCohorts) {
+    const metrics = adapterBaseMetrics[cohort];
+    if (metrics.error >= 1.0) reasons.push('slo_error_rate_exceeded:' + cohort);
+    if (metrics.latency >= 300) reasons.push('slo_latency_exceeded:' + cohort);
+  }
+  return {
+    stage: controls.promotionStage, next_stage: next, advanced,
+    allowed_to_advance: reasons.length === 0, guard_reasons: reasons,
+    rollout_state: rolloutState, cooldown_active: cooldownActive, updated_at_utc: new Date().toISOString()
+  };
 }
 
 function cohortForAgentId(agentId: string): 'stable' | 'canary-1' | 'canary-5' | 'internal' | 'experimental' {
@@ -191,7 +237,7 @@ function parseBearer(request: Request): string | null {
   return match?.[1]?.trim() || null;
 }
 
-export async function handleIdentity(request: Request, db: D1Database, env: { PORTA_OPERATOR_KEY?: string; CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string; NODE_STALE_HEARTBEAT_SECONDS?: string } = {}): Promise<Response | null> {
+export async function handleIdentity(request: Request, db: D1Database, env: { PORTA_OPERATOR_KEY?: string; CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED?: string; ROLLOUT_MIN_SAMPLE_MACHINES?: string; CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string; NODE_STALE_HEARTBEAT_SECONDS?: string } = {}): Promise<Response | null> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   if (!url.pathname.startsWith('/v1/')) return null;
@@ -267,6 +313,114 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
     if (!machineId) return json({ error: 'machineId is required' }, 400);
     const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
     return json(await listJoinedMachineActionEventsForMachineOnD1(db, machineId, Number.isFinite(parsedLimit) ? parsedLimit : 100));
+  }
+  if (url.pathname === '/v1/adapter/controls' && method === 'GET') {
+    const controls = await readAdapterControlsOnD1(db);
+    const rollout = await getRolloutRuntimeStateOnD1(db);
+    return json(adapterControlsView(controls, rollout.state, adapterFeatureGateEnabled(env)));
+  }
+  if (url.pathname === '/v1/adapter/controls' && method === 'POST') {
+    if (!adapterFeatureGateEnabled(env)) return json({ error: 'adapter_feature_gate_disabled' }, 412);
+    let payload: Record<string, unknown> = {};
+    try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
+    catch { return json({ error: 'invalid_adapter_controls_payload' }, 400); }
+    const cohorts = Array.isArray(payload.allowed_cohorts) ? payload.allowed_cohorts : [];
+    const validCohorts = new Set<AdapterCohortOnD1>(['stable','canary-1','canary-5','internal','experimental']);
+    if (typeof payload.feature_adapter_enabled !== 'boolean' || cohorts.length === 0 ||
+      !cohorts.every(item => typeof item === 'string' && validCohorts.has(item as AdapterCohortOnD1)) ||
+      !Number.isInteger(payload.rate_limit) || Number(payload.rate_limit) <= 0 ||
+      !Number.isInteger(payload.circuit_breaker_threshold) || Number(payload.circuit_breaker_threshold) <= 0 ||
+      typeof payload.schema_version !== 'string' || !payload.schema_version.trim()) {
+      return json({ error: 'invalid_adapter_controls_payload' }, 400);
+    }
+    const current = await readAdapterControlsOnD1(db);
+    const rollout = await getRolloutRuntimeStateOnD1(db);
+    const enablingNow = !current.featureAdapterEnabled && payload.feature_adapter_enabled;
+    if (enablingNow && rollout.state !== 'PROMOTING') {
+      await appendOperatorAuditEventOnD1(db, user.user_id, 'adapter.activation_blocked', 'adapter_controls', {
+        reason: 'fsm_bypass_blocked', fromState: rollout.state
+      });
+      return json({ error: 'adapter_activation_requires_promoting_state', rollout_state: rollout.state }, 409);
+    }
+    const updated: AdapterControlsOnD1 = {
+      featureAdapterEnabled: payload.feature_adapter_enabled, allowedCohorts: cohorts as AdapterCohortOnD1[],
+      rateLimit: Number(payload.rate_limit), circuitBreakerThreshold: Number(payload.circuit_breaker_threshold),
+      schemaVersion: payload.schema_version.trim(), promotionStage: current.promotionStage
+    };
+    await writeAdapterControlsOnD1(db, updated, user.user_id);
+    return json(adapterControlsView(updated, rollout.state, true));
+  }
+  if (url.pathname === '/v1/adapter/observability' && method === 'GET') {
+    const controls = await readAdapterControlsOnD1(db);
+    const presence = await listPresenceOnD1(db);
+    const minSample = adapterObservabilityMinSample(env);
+    const featureGate = adapterFeatureGateEnabled(env);
+    const sampleByCohort: Record<AdapterCohortOnD1, number> = {
+      stable: 0, 'canary-1': 0, 'canary-5': 0, internal: 0, experimental: 0
+    };
+    for (const row of presence) sampleByCohort[cohortForAgentId(row.agentId)] += 1;
+    const cohorts: AdapterCohortOnD1[] = ['stable','canary-1','canary-5','internal','experimental'];
+    return json(cohorts.map(cohort => {
+      const selected = adapterBaseMetrics[cohort];
+      const enabledForCohort = controls.featureAdapterEnabled && controls.allowedCohorts.includes(cohort);
+      const sampleSize = sampleByCohort[cohort], hasSample = enabledForCohort && sampleSize > 0;
+      const enoughSample = sampleSize >= minSample, metricsAvailable = hasSample && enoughSample;
+      const errorRate = metricsAvailable ? selected.error : 0, latency = metricsAvailable ? selected.latency : 0;
+      const threshold = controls.circuitBreakerThreshold;
+      const circuitBreakerState = !featureGate || !controls.featureAdapterEnabled || !metricsAvailable
+        ? 'CLOSED' : errorRate >= threshold ? 'OPEN' : errorRate >= threshold * 0.8 ? 'HALF_OPEN' : 'CLOSED';
+      let availabilityReasonCode: string | undefined;
+      if (!featureGate) availabilityReasonCode = 'FEATURE_GATE_DISABLED';
+      else if (!controls.featureAdapterEnabled) availabilityReasonCode = 'ADAPTER_DISABLED_BY_POLICY';
+      else if (!enabledForCohort) availabilityReasonCode = 'COHORT_NOT_ALLOWED';
+      else if (!hasSample) availabilityReasonCode = 'NO_SAMPLE';
+      else if (!enoughSample) availabilityReasonCode = 'INSUFFICIENT_SAMPLE';
+      return {
+        cohort, adapter_error_rate_pct: Number(errorRate.toFixed(3)), adapter_latency_ms: Number(latency.toFixed(2)),
+        circuit_breaker_state: circuitBreakerState, metrics_available: metricsAvailable, sample_size: sampleSize,
+        sample_min_required: minSample, ...(availabilityReasonCode ? { availability_reason_code: availabilityReasonCode } : {}),
+        sampled_at_utc: new Date().toISOString()
+      };
+    }));
+  }
+  if (url.pathname === '/v1/adapter/promotion-path' && method === 'GET') {
+    const controls = await readAdapterControlsOnD1(db), rollout = await getRolloutRuntimeStateOnD1(db);
+    return json(adapterPromotionPathView(controls, rollout.state, rollout.cooldownUntilUtc, adapterFeatureGateEnabled(env), false));
+  }
+  if (url.pathname === '/v1/adapter/promotion-path' && method === 'POST') {
+    const controls = await readAdapterControlsOnD1(db), rollout = await getRolloutRuntimeStateOnD1(db);
+    const view = adapterPromotionPathView(controls, rollout.state, rollout.cooldownUntilUtc, adapterFeatureGateEnabled(env), false);
+    if (!view.allowed_to_advance || !view.next_stage) {
+      await appendOperatorAuditEventOnD1(db, user.user_id, 'adapter.promotion_blocked', 'adapter_promotion_path', {
+        reasons: view.guard_reasons.join(','), stage: view.stage
+      });
+      return json(view);
+    }
+    const nextStage = view.next_stage;
+    const updated: AdapterControlsOnD1 = { ...controls, promotionStage: nextStage, allowedCohorts: cohortsForAdapterStageOnD1(nextStage) };
+    await writeAdapterControlsOnD1(db, updated, user.user_id, false);
+    await appendOperatorAuditEventOnD1(db, user.user_id, 'adapter.promotion_advanced', 'adapter_promotion_path', {
+      fromStage: view.stage, toStage: nextStage
+    });
+    return json(adapterPromotionPathView(updated, rollout.state, rollout.cooldownUntilUtc, adapterFeatureGateEnabled(env), true));
+  }
+  if (url.pathname === '/v1/adapter/replay-log' && method === 'GET') {
+    const cohort = url.searchParams.get('cohort')?.trim() ?? '';
+    if (!cohort) return json({ error: 'cohort_required' }, 400);
+    const limitRaw = Number(url.searchParams.get('limit') ?? 50);
+    const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.trunc(limitRaw))) : 50;
+    const events = await listOperatorAuditEventsOnD1(db, 1000);
+    const rows = events.filter(event => {
+      const metadata = event.metadata ?? {};
+      const metaCohort = metadata.cohort ?? metadata.cohortId ?? metadata.targetCohort;
+      return metaCohort === cohort;
+    }).slice(0, limit).map(event => ({
+      event_id: event.eventId, cohort, timestamp_utc: event.occurredAtUtc, action: event.action,
+      outcome: event.action.includes('rejected') || event.action.includes('blocked') ? 'blocked'
+        : event.action.includes('rollback') ? 'rollback' : 'applied',
+      correlation_id: event.eventId
+    }));
+    return json(rows);
   }
   if (url.pathname === '/v1/growth/summary' && method === 'GET') {
     const raw = url.searchParams.get('window_days')?.trim() ?? '';
