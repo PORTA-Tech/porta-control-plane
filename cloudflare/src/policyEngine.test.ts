@@ -214,11 +214,12 @@ describe('Cloudflare D1 policy engine', () => {
   });
 
   it('does not persist commands or advance runtime state when the atomic D1 commit fails', async () => {
-    const { db, commands, getState } = database(undefined, true);
+    const { db, commands, traces, getState } = database(undefined, true);
     await expect(evaluatePolicyEngineOnD1(
       db, cpuRequest('2026-12-23T10:00:00.000Z'), signingKey()
     )).rejects.toThrow('simulated D1 transaction failure');
     expect(commands).toHaveLength(0);
+    expect(traces.some(trace => trace.action_decision === 'intervene')).toBe(false);
     expect(getState()).toBeNull();
   });
 
