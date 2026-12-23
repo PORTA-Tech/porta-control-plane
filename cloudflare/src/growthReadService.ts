@@ -43,7 +43,7 @@ interface GrowthDataset {
   activationAtByAccountId: Map<string, string>;
   activeDayRecordsByAccountId: Map<string, AccountActiveDayRecordOnD1[]>;
   activeDayDatesByAccountId: Map<string, Set<string>>;
-  activeDayRecords: AccountActiveDayRecord[];
+  activeDayRecords: AccountActiveDayRecordOnD1[];
   eventsByAccountId: Map<string, GrowthEventRecordOnD1[]>;
   earliestActiveCoverageDate: string | null;
 }
@@ -213,7 +213,7 @@ async function loadGrowthDataset(db: D1Database): Promise<GrowthDataset> {
   const allowedAccountIds = new Set(accountById.keys());
 
   const activationAtByAccountId = new Map<string, string>();
-  const eventsByAccountId = new Map<string, GrowthEventRecord[]>();
+  const eventsByAccountId = new Map<string, GrowthEventRecordOnD1[]>();
   for (const event of growthEvents) {
     const accountId = event.accountId ?? null;
     if (!accountId || !allowedAccountIds.has(accountId)) {
@@ -230,7 +230,7 @@ async function loadGrowthDataset(db: D1Database): Promise<GrowthDataset> {
   }
 
   const filteredActiveDays = activeDayRecords.filter((record) => allowedAccountIds.has(record.accountId));
-  const activeDayRecordsByAccountId = new Map<string, AccountActiveDayRecord[]>();
+  const activeDayRecordsByAccountId = new Map<string, AccountActiveDayRecordOnD1[]>();
   const activeDayDatesByAccountId = new Map<string, Set<string>>();
   for (const record of filteredActiveDays) {
     const records = activeDayRecordsByAccountId.get(record.accountId) ?? [];
@@ -482,9 +482,9 @@ export async function readGrowthSeries(db: D1Database, options: {
     return null;
   }
 
-  const dataset = await loadGrowthDataset();
+  const dataset = await loadGrowthDataset(db);
   const installEvents = options.metric === 'installs'
-    ? (await listGrowthEvents()).filter((event) => event.eventType === 'machine_installed')
+    ? (await listGrowthEventsOnD1(db)).filter((event) => event.eventType === 'machine_installed')
     : [];
   const toExclusive = new Date(range.to.getTime() + 1);
   const points: GrowthSeries['points'] = [];
@@ -550,7 +550,7 @@ export async function readGrowthSeries(db: D1Database, options: {
 }
 
 export async function readGrowthCohorts(db: D1Database, options: CohortRangeOptions = {}): Promise<GrowthCohorts> {
-  const dataset = await loadGrowthDataset();
+  const dataset = await loadGrowthDataset(db);
   const rows = buildCohortRows(dataset, {
     ...(options.fromDate ? { fromDate: normalizeDate(options.fromDate) } : {}),
     ...(options.toDate ? { toDate: normalizeDate(options.toDate) } : {}),
@@ -563,7 +563,7 @@ export async function readGrowthCohorts(db: D1Database, options: CohortRangeOpti
   };
 }
 
-function toJourneyEvent(record: GrowthEventRecord): GrowthUserJourneyEvent {
+function toJourneyEvent(record: GrowthEventRecordOnD1): GrowthUserJourneyEvent {
   return {
     // machine_installed events are machine-scoped and filtered out of journeys
     // before this mapper runs; the cast keeps the vendored union type closed.
@@ -578,7 +578,7 @@ function toJourneyEvent(record: GrowthEventRecord): GrowthUserJourneyEvent {
 }
 
 export async function readGrowthUserJourney(db: D1Database, accountId: string): Promise<GrowthUserJourney | null> {
-  const dataset = await loadGrowthDataset();
+  const dataset = await loadGrowthDataset(db);
   const account = dataset.accountById.get(accountId);
   if (!account) {
     return null;
