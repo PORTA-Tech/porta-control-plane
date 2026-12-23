@@ -1,5 +1,7 @@
 import type { D1Database } from './sentReports.js';
 import { getDeviceProfile, upsertDeviceProfile } from './devices.js';
+import { getAccount, getOrganization, listMembershipsForAccount } from './identityStores.js';
+import { appendGrowthEventOnD1 } from './growthEvents.js';
 import type { DeviceProfile } from '@porta/api-contracts';
 
 export type MachineSummary = Record<string, unknown> & {
@@ -131,17 +133,26 @@ export async function reconcileSummaryDevice(db: D1Database, report: MachineSumm
     await upsertDeviceProfile(db,updated);
     return updated;
   }
-  const profile: DeviceProfile = {
-    deviceId:id,orgId:null,machineName:report.machineName,deviceDisplayName:report.machineName,
-    platform:'unknown',agentVersion:report.agentVersion,status:'unlinked',firstSeenAt:stamp,lastSeenAt:stamp,
-    currentAccountId:null,revokedAt:null,createdAt:stamp,updatedAt:stamp
-  };
-  // Never backfill an account from an untrusted summary.
-  if (trusted && typeof report.accountId==='string' && typeof report.orgId==='string') {
-    profile.currentAccountId = null;
-    profile.orgId = null;
+  const accountId = trusted && typeof report.accountId==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(report.accountId) ? report.accountId : null;
+  const orgId = trusted && typeof report.orgId==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(report.orgId) ? report.orgId : null;
+  let canLink=false;
+  if(accountId&&orgId){
+    const [account,org,memberships]=await Promise.all([getAccount(db,accountId),getOrganization(db,orgId),listMembershipsForAccount(db,accountId)]);
+    canLink=!!account&&!!org&&memberships.some(m=>m.orgId===orgId&&m.status==='active');
   }
+  const profile: DeviceProfile = {
+    deviceId:id,orgId:canLink?orgId:null,machineName:report.machineName,deviceDisplayName:report.machineName,
+    platform:'unknown',agentVersion:report.agentVersion,status:canLink?'active':'unlinked',firstSeenAt:stamp,lastSeenAt:stamp,
+    currentAccountId:canLink?accountId:null,revokedAt:null,createdAt:stamp,updatedAt:stamp
+  };
+  // Account attribution is allowed only when the device credential is valid and the account/org
+  // relationship is independently verified by D1 membership state.
   await upsertDeviceProfile(db,profile);
+  if(canLink&&accountId&&orgId){
+    await appendGrowthEventOnD1(db,{eventKey:`device_linked:${id}:${accountId}:${orgId}:${stamp}`,
+      eventType:'device_linked',accountId,userId:null,deviceId:id,orgId,occurredAtUtc:stamp,
+      source:'telemetry_backfill',metadata:{machineName:profile.machineName,platform:profile.platform}});
+  }
   return profile;
 }
 
