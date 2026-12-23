@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1, getRolloutRuntimeStateOnD1, listRolloutTransitionsOnD1, transitionRolloutStateOnD1, clearExpiredRolloutCooldownOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1, getRolloutRuntimeStateOnD1, listRolloutTransitionsOnD1, transitionRolloutStateOnD1, clearExpiredRolloutCooldownOnD1, readRolloutValidationReportOnD1, upsertRolloutValidationReportOnD1, RolloutValidationErrorOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -133,6 +133,32 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       state: state.state, activeConfigSeq: config.currentConfigSeq,
       cooldownUntilUtc: state.cooldownUntilUtc, updatedAtUtc: new Date().toISOString()
     });
+  }
+  if (url.pathname === '/v1/rollout/validation-gates' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    const report = await readRolloutValidationReportOnD1(db);
+    if (!report) return json({ error_code: 'VALIDATION_REPORT_NOT_FOUND', message: 'No rollout validation report has been published yet.' }, 404);
+    return json(report);
+  }
+  if (url.pathname === '/v1/rollout/validation-gates' && method === 'POST') {
+    if (!['operator', 'admin'].includes(effectiveRole)) {
+      await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.validation_report_updated', 'role_denied');
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    let payload: Record<string, unknown> = {};
+    try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
+    catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+    try {
+      const report = await upsertRolloutValidationReportOnD1(db, payload, user.user_id);
+      return json(report, 201);
+    } catch (error) {
+      if (error instanceof RolloutValidationErrorOnD1) {
+        return json({ error_code: error.code, message: error.message }, error.status);
+      }
+      throw error;
+    }
   }
   if (url.pathname === '/v1/rollout/dry-run' && method === 'GET') {
     if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
