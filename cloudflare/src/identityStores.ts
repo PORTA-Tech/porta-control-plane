@@ -39,6 +39,10 @@ export async function listMembershipsForAccount(db: D1Database, id: string): Pro
   const r=await db.prepare('SELECT payload_json FROM memberships WHERE account_id = ? ORDER BY updated_at DESC').bind(id).all<{payload_json:Membership|string}>();
   return (r.results??[]).map(x=>decode(x.payload_json));
 }
+export async function listMembershipsForOrganization(db: D1Database, id: string): Promise<Membership[]> {
+  const r = await db.prepare('SELECT payload_json FROM memberships WHERE org_id = ? ORDER BY updated_at DESC').bind(id).all<{payload_json: Membership|string}>();
+  return (r.results ?? []).map(x => decode(x.payload_json));
+}
 export async function upsertMembership(db:D1Database,m:Membership):Promise<void>{
  await db.prepare(`INSERT INTO memberships(membership_id,account_id,org_id,role,status,invited_at,joined_at,invited_by_account_id,payload_json,created_at,updated_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(account_id,org_id) DO UPDATE SET membership_id=excluded.membership_id,role=excluded.role,status=excluded.status,invited_at=excluded.invited_at,joined_at=excluded.joined_at,invited_by_account_id=excluded.invited_by_account_id,payload_json=excluded.payload_json,created_at=excluded.created_at,updated_at=excluded.updated_at`)
