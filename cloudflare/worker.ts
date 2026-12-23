@@ -1,6 +1,7 @@
 import { getReportPageByToken, type D1Database } from './src/sentReports.js';
 import { parseDeviceRegistrationRequest, registerDeviceOnD1, linkDeviceOnD1, unlinkDeviceOnD1, issueCredentialForAccount, authenticateAccountSession } from './src/deviceIdentity.js';
 import { handleReports } from './src/reports.js';
+import { handleAuth } from './src/auth.js';
 
 interface Env {
   DB: D1Database;
@@ -8,6 +9,9 @@ interface Env {
   ANTHROPIC_API_KEY?: string;
   PORTA_PUBLIC_BASE_URL?: string;
   PORTA_DEVICE_AUTH_MODE?: string;
+  AUTH_SESSION_TTL_MINUTES?: string;
+  AUTH_REFRESH_TTL_MINUTES?: string;
+  AUTH_REAUTH_TTL_MINUTES?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -43,6 +47,17 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
+
+    if (url.pathname === '/api/auth/login' && method === 'POST') {
+      try {
+        const authResponse = await handleAuth(request, env);
+        if (authResponse) return response(authResponse.body, authResponse.status, authResponse.headers);
+      } catch {
+        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
 
     if (method === 'POST' && url.pathname === '/api/device/register') {
       let body: unknown;
