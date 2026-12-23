@@ -20,7 +20,7 @@ const mocks = vi.hoisted(() => ({
   readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
   readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
   listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(), incrementAuditMetricOnD1: vi.fn(),
-  readConfigLedgerOnD1: vi.fn(), applySignedConfigOnD1: vi.fn(), getConfigRuntimeStateOnD1: vi.fn(),
+  readConfigLedgerOnD1: vi.fn(), applySignedConfigOnD1: vi.fn(), getConfigRuntimeStateOnD1: vi.fn(), verifyConfigLedgerIntegrityOnD1: vi.fn(),
   getRolloutRuntimeStateOnD1: vi.fn(), listRolloutTransitionsOnD1: vi.fn(), transitionRolloutStateOnD1: vi.fn(), clearExpiredRolloutCooldownOnD1: vi.fn(),
   readRolloutValidationReportOnD1: vi.fn(), upsertRolloutValidationReportOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
@@ -73,6 +73,7 @@ vi.mock('./operatorAuditStore.js', () => ({
   readConfigLedgerOnD1: mocks.readConfigLedgerOnD1,
   applySignedConfigOnD1: mocks.applySignedConfigOnD1,
   getConfigRuntimeStateOnD1: mocks.getConfigRuntimeStateOnD1,
+  verifyConfigLedgerIntegrityOnD1: mocks.verifyConfigLedgerIntegrityOnD1,
   getRolloutRuntimeStateOnD1: mocks.getRolloutRuntimeStateOnD1,
   listRolloutTransitionsOnD1: mocks.listRolloutTransitionsOnD1,
   transitionRolloutStateOnD1: mocks.transitionRolloutStateOnD1,
@@ -133,6 +134,7 @@ describe('D1 identity self-service routes', () => {
     mocks.readAuditMetricsOnD1.mockResolvedValue([]);
     mocks.readConfigLedgerOnD1.mockResolvedValue([{ configSeq: 1, hash: 'hash-1' }]);
     mocks.getConfigRuntimeStateOnD1.mockResolvedValue({ currentConfigSeq: 1, currentConfigVersion: '1.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z' });
+    mocks.verifyConfigLedgerIntegrityOnD1.mockResolvedValue({ ok: true });
     mocks.applySignedConfigOnD1.mockResolvedValue({ applied: true });
     mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'IDLE', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
     mocks.listRolloutTransitionsOnD1.mockResolvedValue([]);
