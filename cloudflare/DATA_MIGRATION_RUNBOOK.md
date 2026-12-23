@@ -80,10 +80,10 @@ The rehearsal must use a dedicated test account/device and test recipient email.
 
 ## 6. Remaining work / explicit limitations
 
-- The importer now maps decision traces, signed intervention commands, alert history, audit metrics, and policy runtime state into their corresponding D1 tables. Historical signatures are preserved, but signature verification/replay against the configured public key remains a staging gate. The public key is exported separately and must be fingerprint-checked before configuring the Worker. Private signing keys remain outside the data migration.
+- The importer now maps decision traces, signed intervention commands, alert history, audit metrics, and policy runtime state into their corresponding D1 tables. Before generating any D1 import SQL, the importer verifies every historical Ed25519 decision-trace and intervention-command signature against the exported public key, checks the expected key ID, and recomputes each command's signature-input hash. It fails closed if the public key is missing or any signature/hash is invalid. The public key must still be fingerprint-checked before configuring the Worker. Private signing keys remain outside the data migration.
 - This exporter covers the PostgreSQL tables declared by the current fleet persistence layer. It does not export process-memory-only state, machine-local SQLite data, or arbitrary files outside the four audited .data paths.
 - Count SQL is generated automatically; exact row/key and frozen-report content reconciliation plus automated D1 result parsing still need to be added.
-- An offline fixture test now exercises JSONL verification, SQL generation, frozen report preservation, and the legacy audit-store mappings in CI. The scripts have not been run against a real production database or a provisioned Cloudflare D1 staging database in this repository workflow.
+- An offline fixture test now exercises JSONL verification, SQL generation, frozen report preservation, legacy audit-store mappings, and valid Ed25519 trace/command signature verification in CI. The scripts have not been run against a real production database or a provisioned Cloudflare D1 staging database in this repository workflow.
 - Desktop integration, staging Worker smoke tests, scheduled-job rehearsal, final delta sync, rollback rehearsal, and controlled cutover remain release gates.
 
 Keep Render and its PostgreSQL database intact until every release gate passes and cutover is explicitly approved.
