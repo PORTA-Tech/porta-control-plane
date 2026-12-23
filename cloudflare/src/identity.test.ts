@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   upsertDeviceProfile: vi.fn(),
   authenticateAccountSession: vi.fn(),
   resolveAssignedRoleForUserOnD1: vi.fn(),
-  listOperatorAuditEventsOnD1: vi.fn(), getAuditOutboxStatusOnD1: vi.fn(),
+  listOperatorAuditEventsOnD1: vi.fn(), getAuditOutboxStatusOnD1: vi.fn(), dispatchAuditOutboxOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -52,6 +52,7 @@ vi.mock('./rbacStore.js', () => ({
 vi.mock('./operatorAuditStore.js', () => ({
   listOperatorAuditEventsOnD1: mocks.listOperatorAuditEventsOnD1,
   getAuditOutboxStatusOnD1: mocks.getAuditOutboxStatusOnD1,
+  dispatchAuditOutboxOnD1: mocks.dispatchAuditOutboxOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
@@ -91,6 +92,7 @@ describe('D1 identity self-service routes', () => {
     mocks.resolveAssignedRoleForUserOnD1.mockImplementation(async (_db: unknown, _userId: string, fallback: string) => fallback);
     mocks.listOperatorAuditEventsOnD1.mockResolvedValue([]);
     mocks.getAuditOutboxStatusOnD1.mockResolvedValue({ queued: 3, delivered: 2, pending: 1 });
+    mocks.dispatchAuditOutboxOnD1.mockResolvedValue({ scanned: 1, delivered: 1, skipped: 0, failed: 0 });
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
@@ -111,6 +113,14 @@ describe('D1 identity self-service routes', () => {
     mocks.getDeviceProfile.mockResolvedValue(null);
     mocks.upsertDeviceProfile.mockResolvedValue(undefined);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('dispatches the D1 audit outbox only for admins with a bounded batch size', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    const response = await handleIdentity(request('/v1/audit/outbox/dispatch?max=9000', 'POST'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject({ delivered: 1 });
+    expect(mocks.dispatchAuditOutboxOnD1).toHaveBeenCalledWith(db, 5000);
   });
 
   it('returns outbox delivery status to effective admins only', async () => {
