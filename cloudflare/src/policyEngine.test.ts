@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, verify } from 'node:crypto';
 import type { D1Database, D1PreparedStatement } from './sentReports.js';
 import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './policyEngine.js';
 
-function database(initialState?: Record<string, unknown>) {
+function database(initialState?: Record<string, unknown>, failBatch = false) {
   let stateJson: string | null = initialState ? JSON.stringify(initialState) : null;
   let lockOwner: string | null = null;
   const commands: Record<string, unknown>[] = [];
@@ -55,7 +55,10 @@ function database(initialState?: Record<string, unknown>) {
     }
     ,
     async batch(statements: D1PreparedStatement[]) {
-      return Promise.all(statements.map(statement => statement.run()));
+      if (failBatch) throw new Error('simulated D1 transaction failure');
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
     }
   } as unknown as D1Database;
   return { db, commands, traces, metrics, audit, getState: () => stateJson };
@@ -208,6 +211,15 @@ describe('Cloudflare D1 policy engine', () => {
     }, signingKey());
     expect(result.signed_commands[0]?.parameters).toMatchObject({ shift_percentage: 10 });
     expect(commands).toHaveLength(1);
+  });
+
+  it('does not persist commands or advance runtime state when the atomic D1 commit fails', async () => {
+    const { db, commands, getState } = database(undefined, true);
+    await expect(evaluatePolicyEngineOnD1(
+      db, cpuRequest('2026-12-23T10:00:00.000Z'), signingKey()
+    )).rejects.toThrow('simulated D1 transaction failure');
+    expect(commands).toHaveLength(0);
+    expect(getState()).toBeNull();
   });
 
   it('fails closed when the signing key is missing and does not persist runtime state', async () => {
