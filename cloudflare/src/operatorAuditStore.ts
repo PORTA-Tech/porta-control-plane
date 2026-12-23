@@ -667,3 +667,79 @@ export async function clearExpiredRolloutCooldownOnD1(db: D1Database): Promise<v
   if (!Number.isFinite(expiry) || Date.now() < expiry) return;
   await transitionRolloutStateOnD1(db, 'IDLE', 'system', 'cooldown_elapsed');
 }
+
+export interface RolloutValidationGateOnD1 {
+  gateId: string; name: string; success: boolean; detail: string; checkedAtUtc: string;
+}
+export interface RolloutValidationReportOnD1 {
+  suiteName: string; machineId: string; deviceId: string | null; accountId: string | null;
+  orgId: string | null; generatedAtUtc: string; expiresAtUtc: string | null;
+  updatedAtUtc: string; passed: boolean; gates: RolloutValidationGateOnD1[];
+}
+export class RolloutValidationErrorOnD1 extends Error {
+  constructor(public readonly status: number, public readonly code: string, message: string) { super(message); }
+}
+function validationRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+function requiredValidationString(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new RolloutValidationErrorOnD1(400, 'VALIDATION_ERROR', field + ' is required.');
+  return value.trim();
+}
+function optionalValidationString(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') throw new RolloutValidationErrorOnD1(400, 'VALIDATION_ERROR', 'Optional string fields must be strings when present.');
+  return value.trim() || null;
+}
+function validationTimestamp(value: unknown, field: string, optional = false): string | null {
+  if (optional && (value === null || value === undefined || value === '')) return null;
+  const raw = requiredValidationString(value, field);
+  const parsed = Date.parse(raw);
+  if (!Number.isFinite(parsed)) throw new RolloutValidationErrorOnD1(400, 'VALIDATION_ERROR', field + ' must be an ISO-8601 timestamp.');
+  return new Date(parsed).toISOString();
+}
+export async function readRolloutValidationReportOnD1(db: D1Database): Promise<RolloutValidationReportOnD1 | null> {
+  const row = await db.prepare(`SELECT report_json FROM rollout_validation_reports WHERE report_id = 'current' LIMIT 1`).first<{ report_json: string }>();
+  if (!row?.report_json) return null;
+  try { return JSON.parse(row.report_json) as RolloutValidationReportOnD1; } catch { return null; }
+}
+export async function upsertRolloutValidationReportOnD1(
+  db: D1Database, input: Record<string, unknown>, actorId: string
+): Promise<RolloutValidationReportOnD1> {
+  if (!Array.isArray(input.gates) || input.gates.length === 0) {
+    throw new RolloutValidationErrorOnD1(400, 'VALIDATION_ERROR', 'gates must contain at least one gate result.');
+  }
+  const gates = input.gates.map(raw => {
+    if (!validationRecord(raw)) throw new RolloutValidationErrorOnD1(400, 'VALIDATION_ERROR', 'Each validation gate must be an object.');
+    if (typeof raw.success !== 'boolean') throw new RolloutValidationErrorOnD1(400, 'VALIDATION_ERROR', 'Each validation gate must include a boolean success value.');
+    return {
+      gateId: requiredValidationString(raw.gateId, 'gateId'),
+      name: requiredValidationString(raw.name, 'name'), success: raw.success,
+      detail: requiredValidationString(raw.detail, 'detail'),
+      checkedAtUtc: validationTimestamp(raw.checkedAtUtc, 'checkedAtUtc') as string
+    };
+  });
+  const passed = gates.every(gate => gate.success);
+  if (typeof input.passed === 'boolean' && input.passed !== passed) {
+    throw new RolloutValidationErrorOnD1(400, 'VALIDATION_ERROR', 'passed must match the submitted gate results.');
+  }
+  const updatedAtUtc = new Date().toISOString();
+  const report: RolloutValidationReportOnD1 = {
+    suiteName: requiredValidationString(input.suiteName, 'suiteName'),
+    machineId: requiredValidationString(input.machineId, 'machineId'),
+    deviceId: optionalValidationString(input.deviceId), accountId: optionalValidationString(input.accountId),
+    orgId: optionalValidationString(input.orgId),
+    generatedAtUtc: validationTimestamp(input.generatedAtUtc, 'generatedAtUtc') as string,
+    expiresAtUtc: validationTimestamp(input.expiresAtUtc, 'expiresAtUtc', true),
+    updatedAtUtc, passed, gates
+  };
+  await db.prepare(`INSERT INTO rollout_validation_reports (report_id, report_json, updated_at_utc)
+    VALUES ('current', ?, ?) ON CONFLICT(report_id) DO UPDATE SET report_json = excluded.report_json,
+    updated_at_utc = excluded.updated_at_utc`).bind(JSON.stringify(report), updatedAtUtc).run();
+  await appendOperatorAuditEventOnD1(db, actorId, 'rollout.validation_report_updated', 'rollout_validation_store', {
+    suiteName: report.suiteName, machineId: report.machineId, deviceId: report.deviceId,
+    accountId: report.accountId, orgId: report.orgId, passed: report.passed,
+    gateCount: report.gates.length, failedGateCount: report.gates.filter(gate => !gate.success).length
+  });
+  return report;
+}
