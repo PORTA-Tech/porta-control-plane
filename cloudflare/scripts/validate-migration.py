@@ -3,12 +3,14 @@ import re
 import sqlite3
 
 root = Path(__file__).resolve().parents[2]
-migration = root / "cloudflare" / "migrations" / "0001_initial_schema.sql"
+migrations_dir = root / "cloudflare" / "migrations"
+initial_migration = migrations_dir / "0001_initial_schema.sql"
 postgres_schema = root / "src" / "store" / "fleetPersistence.ts"
-sql = migration.read_text(encoding="utf-8")
+sql = initial_migration.read_text(encoding="utf-8")
 db = sqlite3.connect(":memory:")
 db.execute("PRAGMA foreign_keys = ON")
-db.executescript(sql)
+for migration_file in sorted(migrations_dir.glob("*.sql")):
+    db.executescript(migration_file.read_text(encoding="utf-8"))
 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
 expected = {
     "accounts", "organizations", "memberships", "devices",
