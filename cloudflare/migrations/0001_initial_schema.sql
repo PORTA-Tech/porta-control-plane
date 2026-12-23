@@ -491,3 +491,14 @@ CREATE TABLE IF NOT EXISTS agent_presence (
   updated_at_utc TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agent_presence_heartbeat ON agent_presence(last_heartbeat_utc DESC);
+
+CREATE TABLE IF NOT EXISTS weekly_digest_claims (
+  account_id TEXT NOT NULL,
+  week_end_local TEXT NOT NULL,
+  machine_id TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending','sent','failed')),
+  claimed_at_utc TEXT NOT NULL,
+  sent_at_utc TEXT NULL,
+  failure_reason TEXT NULL,
+  PRIMARY KEY (account_id, week_end_local)
+);
