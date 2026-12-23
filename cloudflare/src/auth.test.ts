@@ -18,6 +18,9 @@ const mocks = vi.hoisted(() => ({
   upsertAccount: vi.fn()
 }));
 
+const growthEventMocks = vi.hoisted(() => ({ appendGrowthEventOnD1: vi.fn() }));
+vi.mock('./growthEvents.js', () => growthEventMocks);
+
 const accessCodeMocks = vi.hoisted(() => ({
   consumePasswordResetCode: vi.fn(),
   consumeSignupCode: vi.fn(),
@@ -77,6 +80,7 @@ describe('D1 login route', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    growthEventMocks.appendGrowthEventOnD1.mockResolvedValue(undefined);
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.createAuthUserRecord.mockResolvedValue(user);
     mocks.listAuthUserRecords.mockResolvedValue([user]);
