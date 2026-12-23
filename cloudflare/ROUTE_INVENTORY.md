@@ -48,6 +48,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 - /health and public GET /r/:token.
 - /api/reports/* sender lookup, summary, preview, send, and delete.
 - /api/device/* device registration/link/unlink and credential flows.
+- POST /api/agent/action-events with device-auth-mode enforcement and idempotent D1 persistence.
 - /api/auth/* login, registration, refresh rotation, logout, current-session lookup, reauthentication, profile/password updates, reset-code consumption, signup/reset code administration, access-help, and auth-user listing.
 - /v1/me, profile, organizations, devices, device revoke/unlink, plus admin account/device/organization identity reads and device actions.
 - D1 account workspace/membership and account-legal-consent provisioning, plus idempotent registration and membership growth events.
@@ -55,6 +56,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 Still unported or incomplete:
 
 - Full /v1 global operator authentication and policy enforcement parity, including the existing RBAC policy engine.
+- Remaining agent routes: heartbeat/telemetry presence, category resolution, machine summaries and activation, daily stats/history, narrative, digest delivery, and user context.
 - Remaining /v1 controllers: config, rollout, SLO, nodes, machines, actions, growth read APIs, digest, cohorts, experiments, adapter, audit, policy, security, RBAC, system health, and categories.
 - Identity edge cases and complete admin user-management.
 - Growth active-day tracking and account activation processing.
