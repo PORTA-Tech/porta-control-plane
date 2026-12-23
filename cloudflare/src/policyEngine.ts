@@ -211,6 +211,7 @@ async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluati
  // the matching state (or advance state without its command).
  const stateWrite=db.prepare(`INSERT INTO policy_engine_runtime_state(state_id,state_json,updated_at_utc) VALUES('current',?,?)
  ON CONFLICT(state_id) DO UPDATE SET state_json=excluded.state_json,updated_at_utc=excluded.updated_at_utc`).bind(JSON.stringify(state),new Date().toISOString());
+ if(!db.batch)throw new Error('D1 transactional batch support is required for policy evaluation');
  const committed=await db.batch([...commandWrites,stateWrite]);
  if(committed.length!==commandWrites.length+1||committed.some(result=>!result.success))
   throw new Error('Policy command and runtime state transaction failed');
