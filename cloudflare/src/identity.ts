@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -66,6 +66,28 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/security/sensitive-policy' && method === 'GET') {
+    if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    return json(await readSensitivePolicyOnD1(db));
+  }
+  if (url.pathname === '/v1/security/sensitive-policy/update' && method === 'POST') {
+    if (effectiveRole !== 'admin') return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
+    if (!requiresRecentReauth()) return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
+      message: 'Re-authentication is required for this sensitive action.' }, 403);
+    let payload: Record<string, unknown> = {};
+    try { const parsed: unknown = await request.json(); if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) payload = parsed as Record<string, unknown>; }
+    catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+    const windowMinutes = Number(payload.reauth_window_minutes);
+    if (!Number.isFinite(windowMinutes) || windowMinutes < 1) {
+      return json({ error_code: 'VALIDATION_ERROR', message: 'reauth_window_minutes must be >= 1.' }, 400);
+    }
+    return json(await updateSensitivePolicyOnD1(db, {
+      reauth_window_minutes: Math.max(1, Math.trunc(windowMinutes)),
+      require_2fa_override: Boolean(payload.require_2fa_override)
+    }));
+  }
   if (url.pathname === '/v1/security/device-credential-issuances' && method === 'GET') {
     if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
