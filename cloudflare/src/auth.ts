@@ -7,9 +7,10 @@ import {
   revokeAuthSessionRecord,
   updateAuthSessionRecord
 } from './authSessions.js';
-import { findAuthUserRecordByUserId, verifyAuthUserPasswordOnD1 } from './authUsers.js';
+import { findAuthUserRecordByUserId, updateAuthUserPasswordRecord, updateAuthUserRecord, verifyAuthUserPasswordOnD1 } from './authUsers.js';
 import { getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
 import type { D1Database } from './sentReports.js';
+import { hashPasswordScryptV1 } from './passwords.js';
 
 interface AuthEnv {
   DB: D1Database;
@@ -180,6 +181,85 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
         await revokeAuthSessionRecord(env.DB, token, new Date().toISOString());
       }
     }
+    return json({ ok: true });
+  }
+
+  if (url.pathname === '/api/auth/profile' && method === 'PATCH') {
+    const token = bearerToken(request);
+    if (!token) return json({ error_code: 'UNAUTHORIZED', message: 'Bearer token is required.' }, 401);
+    const session = await findAuthSessionRecordByToken(env.DB, token);
+    const expiry = session ? Date.parse(session.expires_at_utc) : NaN;
+    if (!session || session.session_type !== 'access' || session.revoked_at_utc ||
+        !Number.isFinite(expiry) || expiry <= Date.now()) {
+      return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    }
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>;
+    } catch { return json({ error_code: 'VALIDATION_ERROR', message: 'Invalid request body.' }, 400); }
+    const current = await findAuthUserRecordByUserId(env.DB, session.user_id);
+    if (!current) return json({ error_code: 'USER_NOT_FOUND', message: 'User not found.' }, 400);
+    const displayName = typeof payload.display_name === 'string' ? payload.display_name.trim() : current.display_name;
+    if (!displayName) return json({ error_code: 'VALIDATION_ERROR', message: 'display_name is required.' }, 400);
+    let avatarUrl: string | null | undefined = current.avatar_url ?? null;
+    if (payload.avatar_url === null) avatarUrl = null;
+    else if (typeof payload.avatar_url === 'string') {
+      const candidate = payload.avatar_url.trim();
+      if (candidate) {
+        try {
+          const parsed = new URL(candidate);
+          if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') throw new Error('invalid protocol');
+        } catch { return json({ error_code: 'VALIDATION_ERROR', message: 'avatar_url must be http/https URL.' }, 400); }
+        avatarUrl = candidate;
+      } else avatarUrl = null;
+    }
+    const updated = await updateAuthUserRecord(env.DB, {
+      user_id: session.user_id, display_name: displayName, avatar_url: avatarUrl,
+      updated_at: new Date().toISOString()
+    });
+    if (!updated) return json({ error_code: 'USER_NOT_FOUND', message: 'User not found.' }, 400);
+    const account = await getAccount(env.DB, session.account_id);
+    if (account) {
+      await upsertAccount(env.DB, {
+        ...account, displayName, avatarUrl: avatarUrl ?? null, updatedAt: new Date().toISOString()
+      });
+    }
+    return json({ ok: true, user: {
+      account_id: updated.account_id, user_id: updated.user_id, role: updated.role,
+      display_name: updated.display_name, ...(updated.avatar_url ? { avatar_url: updated.avatar_url } : {}),
+      ...(updated.auth_provider ? { auth_provider: updated.auth_provider } : {})
+    }});
+  }
+
+  if (url.pathname === '/api/auth/change-password' && method === 'POST') {
+    const token = bearerToken(request);
+    if (!token) return json({ error_code: 'UNAUTHORIZED', message: 'Bearer token is required.' }, 401);
+    const session = await findAuthSessionRecordByToken(env.DB, token);
+    const expiry = session ? Date.parse(session.expires_at_utc) : NaN;
+    if (!session || session.session_type !== 'access' || session.revoked_at_utc ||
+        !Number.isFinite(expiry) || expiry <= Date.now()) {
+      return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    }
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>;
+    } catch { /* handled as missing credentials */ }
+    const currentPassword = typeof payload.current_password === 'string' ? payload.current_password : '';
+    const newPassword = typeof payload.new_password === 'string' ? payload.new_password : '';
+    if (!currentPassword || !newPassword) {
+      return json({ error_code: 'VALIDATION_ERROR', message: 'current_password and new_password are required.' }, 400);
+    }
+    const verified = await verifyAuthUserPasswordOnD1(env.DB, session.user_id, currentPassword);
+    if (!verified) return json({ error_code: 'INVALID_CREDENTIALS', message: 'Current password is incorrect.' }, 401);
+    if (newPassword.length < 8) return json({ error_code: 'WEAK_PASSWORD', message: 'New password must be at least 8 characters.' }, 400);
+    if (!/[A-Z]/.test(newPassword) || !/[a-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      return json({ error_code: 'WEAK_PASSWORD', message: 'New password must include uppercase, lowercase, and number.' }, 400);
+    }
+    const hash = await hashPasswordScryptV1(newPassword);
+    const updated = await updateAuthUserPasswordRecord(env.DB, session.user_id, hash, 'scrypt-v1');
+    if (!updated) return json({ error_code: 'USER_NOT_FOUND', message: 'User not found.' }, 400);
     return json({ ok: true });
   }
 
