@@ -535,20 +535,26 @@ export async function applySignedConfigOnD1(
   else if (!Number.isInteger(envelope.configSeq) || envelope.configSeq <= state.currentConfigSeq) reason = 'config_seq_not_monotonic';
   else if (!await verifyConfigEnvelopeOnD1(envelope, env.CONTROL_PLANE_PUBLIC_KEY_PEM ?? '')) reason = 'signature_invalid';
 
-  const accepted = reason === undefined;
   const appliedAtUtc = new Date().toISOString();
   const previous = ledger.at(-1);
-  const unsigned: Omit<ConfigLedgerRecordOnD1, 'hash'> = {
-    configSeq: envelope.configSeq, configVersion: envelope.configVersion, appliedAtUtc,
-    issuerId: actorId, payload: envelope.payload, rolloutStatus: accepted ? 'promoting' : 'halted',
-    previousConfigSeq: state.currentConfigSeq,
-    ...(previous?.hash ? { previousHash: previous.hash } : {}),
-    diffFromPrevious: accepted ? 'accepted' : 'rejected:' + reason
-  };
-  if (!accepted) {
-    await appendConfigLedgerRecordOnD1(db, unsigned);
+  if (reason !== undefined) {
+    await appendConfigLedgerRecordOnD1(db, {
+      configSeq: envelope.configSeq, configVersion: envelope.configVersion, appliedAtUtc,
+      issuerId: actorId, payload: envelope.payload, rolloutStatus: 'halted',
+      previousConfigSeq: state.currentConfigSeq,
+      ...(previous?.hash ? { previousHash: previous.hash } : {}),
+      diffFromPrevious: 'rejected:' + reason
+    });
     return { applied: false, reason };
   }
+  const accepted = true;
+  const unsigned: Omit<ConfigLedgerRecordOnD1, 'hash'> = {
+    configSeq: envelope.configSeq, configVersion: envelope.configVersion, appliedAtUtc,
+    issuerId: actorId, payload: envelope.payload, rolloutStatus: 'promoting',
+    previousConfigSeq: state.currentConfigSeq,
+    ...(previous?.hash ? { previousHash: previous.hash } : {}),
+    diffFromPrevious: 'accepted'
+  };
   const hash = await sha256HexOnD1(JSON.stringify(unsigned));
   const record: ConfigLedgerRecordOnD1 = { ...unsigned, hash };
   if (!db.batch) throw new Error('D1 batch support is required for atomic config apply');
