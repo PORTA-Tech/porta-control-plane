@@ -53,3 +53,21 @@ export async function finishWeeklyDigestSendOnD1(db:D1Database,accountId:string,
  await db.prepare(`UPDATE weekly_digest_claims SET status=?,sent_at_utc=?,failure_reason=?
  WHERE account_id=? AND week_end_local=?`).bind(sent?'sent':'failed',sent?stamp:null,failureReason,accountId,weekEndLocal).run();
 }
+
+/** Atomically reserves one daily send per account/date; stale pending claims can be recovered after 15 minutes. */
+export async function claimDailyDigestSendOnD1(db:D1Database,accountId:string,dateLocal:string,machineId:string,now=new Date()):Promise<boolean>{
+ const stamp=now.toISOString(),stale=new Date(now.getTime()-15*60*1000).toISOString();
+ const result=await db.prepare(`INSERT INTO daily_digest_claims(account_id,date_local,machine_id,status,claimed_at_utc)
+ VALUES(?,?,?,'pending',?) ON CONFLICT(account_id,date_local) DO UPDATE SET
+ machine_id=excluded.machine_id,status='pending',claimed_at_utc=excluded.claimed_at_utc,
+ sent_at_utc=NULL,failure_reason=NULL
+ WHERE daily_digest_claims.status='failed' OR
+ (daily_digest_claims.status='pending' AND daily_digest_claims.claimed_at_utc<?)`)
+ .bind(accountId,dateLocal,machineId,stamp,stale).run();
+ return (result.meta?.changes??0)>0;
+}
+export async function finishDailyDigestSendOnD1(db:D1Database,accountId:string,dateLocal:string,sent:boolean,failureReason:string|null,now=new Date()):Promise<void>{
+ const stamp=now.toISOString();
+ await db.prepare(`UPDATE daily_digest_claims SET status=?,sent_at_utc=?,failure_reason=?
+ WHERE account_id=? AND date_local=?`).bind(sent?'sent':'failed',sent?stamp:null,failureReason,accountId,dateLocal).run();
+}
