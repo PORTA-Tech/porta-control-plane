@@ -1,0 +1,33 @@
+import { describe, expect, it, vi } from 'vitest';
+import { listJoinedMachineSummariesOnD1, getJoinedMachineSummaryOnD1 } from './fleetReadModels.js';
+import type { D1Database } from './sentReports.js';
+vi.mock('./machineSummaries.js', () => ({ listMachineSummariesOnD1: vi.fn() }));
+vi.mock('./identityStores.js', () => ({ getAccount: vi.fn(), getOrganization: vi.fn(), listMembershipsForAccount: vi.fn() }));
+vi.mock('./devices.js', () => ({ getDeviceProfile: vi.fn() }));
+import { listMachineSummariesOnD1 } from './machineSummaries.js';
+import { getAccount, getOrganization, listMembershipsForAccount } from './identityStores.js';
+import { getDeviceProfile } from './devices.js';
+const summary = {
+  machineId: 'machine-1', machineName: 'Work PC', userName: 'User', agentVersion: '1.2.90',
+  schemaVersion: '1', policyVersion: '1', reportedAtUtc: new Date().toISOString(),
+  agentRunning: true, userSessionConnected: true, activityDetected: true, captureContext: 'focus',
+  keyboardSignalActive: true, mouseSignalActive: true, backendConnected: true, localApiAuthReady: true,
+  dbMigrationFailed: false, focusEpisodeQuality: 0.9, focusEpisodeSeconds: 100, focusEpisodeState: 'keep',
+  deepWorkActive: true, pressureLevel: 0.2, pressureConfidence: 0.9, overloadActive: false,
+  breakNeeded: false, calibrationStage: 'ready', trustTier: 'trusted', modelConfidence: 0.9,
+  partialData: false, missingMajorChannels: [], accountId: 'account-1', orgId: 'org-1', deviceId: 'device-1',
+  lastAcceptedInputAgeSeconds: 5
+};
+describe('D1 fleet read models', () => {
+  it('joins machine summaries to account, organization, membership and device profiles', async () => {
+    vi.mocked(listMachineSummariesOnD1).mockResolvedValue([summary as never]);
+    vi.mocked(getAccount).mockResolvedValue({ displayName: 'User Name', primaryEmail: 'user@example.com' } as never);
+    vi.mocked(getOrganization).mockResolvedValue({ orgName: 'Org' } as never);
+    vi.mocked(listMembershipsForAccount).mockResolvedValue([{ accountId: 'account-1', orgId: 'org-1', status: 'active', role: 'owner' }] as never);
+    vi.mocked(getDeviceProfile).mockResolvedValue({ status: 'active', revokedAt: null } as never);
+    const db = {} as D1Database;
+    const [row] = await listJoinedMachineSummariesOnD1(db);
+    expect(row).toMatchObject({ displayName: 'User Name', primaryEmail: 'user@example.com', orgName: 'Org', role: 'owner', deviceStatus: 'active', presence: 'online', hasInputData: true });
+    await expect(getJoinedMachineSummaryOnD1(db, 'missing')).resolves.toBeNull();
+  });
+});
