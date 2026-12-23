@@ -463,3 +463,19 @@ CREATE TABLE IF NOT EXISTS app_category_worker_state (
   day_key TEXT NOT NULL,
   calls_today INTEGER NOT NULL DEFAULT 0 CHECK (calls_today >= 0)
 );
+
+CREATE TABLE IF NOT EXISTS narrative_daily_budget (
+  account_id TEXT NOT NULL,
+  date_local TEXT NOT NULL,
+  calls_count INTEGER NOT NULL DEFAULT 0 CHECK (calls_count >= 0),
+  PRIMARY KEY (account_id, date_local)
+);
+
+CREATE TABLE IF NOT EXISTS narrative_line_cache (
+  account_id TEXT NOT NULL,
+  date_local TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  line TEXT NOT NULL,
+  created_at_utc TEXT NOT NULL,
+  PRIMARY KEY (account_id, date_local, kind)
+);
