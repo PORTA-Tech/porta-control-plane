@@ -1,0 +1,28 @@
+-- Durable operator audit events and transactional outbox for Cloudflare D1.
+CREATE TABLE IF NOT EXISTS operator_audit_events (
+  event_id TEXT PRIMARY KEY,
+  actor_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL,
+  occurred_at_utc TEXT NOT NULL,
+  metadata_json TEXT NULL,
+  created_at_utc TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_operator_audit_events_time
+  ON operator_audit_events (occurred_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_operator_audit_events_actor
+  ON operator_audit_events (actor_id, occurred_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS audit_outbox (
+  outbox_id TEXT PRIMARY KEY,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  topic TEXT NOT NULL,
+  created_at_utc TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  delivered_at_utc TEXT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_outbox_pending
+  ON audit_outbox (created_at_utc)
+  WHERE delivered_at_utc IS NULL;
