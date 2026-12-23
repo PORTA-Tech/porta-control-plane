@@ -60,7 +60,7 @@ describe('D1 auth access codes', () => {
   it('creates six-digit signup codes and lists only active codes', async () => {
     const { db } = fakeDb();
     const code = await createAccessCode(db, { type: 'signup', createdBy: 'admin@example.com' });
-    expect(code.code).toMatch(/^\\d{6}$/);
+    expect(code.code).toMatch(/^\d{6}$/);
     expect(await listActiveAccessCodes(db, 'signup')).toMatchObject([{ code: code.code, type: 'signup' }]);
   });
 
