@@ -32,3 +32,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_cohort_active_event_key
   ON cohort_regression_events (active_key) WHERE state = 'active';
 CREATE INDEX IF NOT EXISTS idx_cohort_regression_recent
   ON cohort_regression_events (last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS cohort_evaluation_lock (
+  lock_id TEXT PRIMARY KEY CHECK (lock_id = 'cohort-evaluation'),
+  owner_token TEXT,
+  lease_until_utc TEXT
+);
+INSERT OR IGNORE INTO cohort_evaluation_lock (lock_id, owner_token, lease_until_utc)
+VALUES ('cohort-evaluation', NULL, NULL);
