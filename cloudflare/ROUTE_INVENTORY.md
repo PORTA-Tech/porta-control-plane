@@ -59,7 +59,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 - /v1/me, profile, organizations, devices, device revoke/unlink, plus admin account/device/organization identity reads and device actions.
 - D1 fleet-scoped RBAC assignment persistence and effective-role resolution; `/v1/rbac/assignments`, `/v1/rbac/assign`, `/v1/rbac/revoke`, and `/v1/rbac/effective-permissions` with role checks and recent re-authentication for sensitive session writes.
 - `/v1/security/roles` and `/v1/security/permissions-matrix` backed by Worker-safe permission definitions.
-- D1 operator audit event persistence with atomic audit/outbox enqueue; admin-only `/v1/audit/events`, `/v1/audit/rollout-events`, `/v1/audit/ledger-view`, and `/v1/audit/outbox/status` read routes.
+- D1 operator audit event persistence with atomic audit/outbox enqueue; admin-only `/v1/audit/events`, `/v1/audit/rollout-events`, `/v1/audit/ledger-view`, `/v1/audit/outbox/status`, and idempotent `/v1/audit/outbox/dispatch` routes. Outbox dispatch and delivery state are persisted in D1.
 - D1 account workspace/membership and account-legal-consent provisioning, plus idempotent registration and membership growth events.
 
 Still unported or incomplete:
