@@ -67,6 +67,24 @@ describe('D1 operator audit and outbox', () => {
     expect(batch.mock.calls[0]?.[0]).toHaveLength(2);
   });
 
+  it('verifies ECDSA P-256 config signatures using the Worker signature format', async () => {
+    const { db, batch, first, all } = database();
+    first.mockResolvedValue(null);
+    all.mockResolvedValue({ results: [] });
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+    const unsigned = {
+      configVersion: '1.3.0', configSeq: 1, issuedAt: '2026-12-23T08:00:00.000Z',
+      expiresAt: '2099-01-01T00:00:00.000Z', issuerId: 'control-plane',
+      payload: { enabled: false }, signatureAlgorithm: 'ecdsa-p256'
+    };
+    const signature = sign('sha256', Buffer.from(JSON.stringify(unsigned)), privateKey).toString('base64');
+    const publicKeyPem = publicKey.export({ format: 'pem', type: 'spki' }).toString();
+    await expect(applySignedConfigOnD1(db, { ...unsigned, signature }, 'operator-1', {
+      CONTROL_PLANE_PUBLIC_KEY_PEM: publicKeyPem
+    })).resolves.toEqual({ applied: true });
+    expect(batch).toHaveBeenCalledTimes(1);
+  });
+
   it('appends a hashed configuration ledger record to D1', async () => {
     const { db, run } = database();
     const record = await appendConfigLedgerRecordOnD1(db, {
