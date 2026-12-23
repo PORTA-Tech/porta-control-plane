@@ -299,7 +299,7 @@ export default {
         await saveMachineSummary(env.DB, payload);
         await appendUptimeSampleOnD1(env.DB,payload);
         if (trusted) {
-          await recordMachineInstalledOnD1(env.DB,payload,payload.accountId ?? reconciledDevice?.currentAccountId ?? null,
+          await recordMachineInstalledOnD1(env.DB,payload,(typeof payload.accountId === 'string' ? payload.accountId : null) ?? reconciledDevice?.currentAccountId ?? null,
             typeof payload.orgId === 'string' ? payload.orgId : null);
           if (reconciledDevice?.status === 'active' && reconciledDevice.currentAccountId && hasTrustworthySummaryActivity(payload)) {
             await recordActiveDayAndMaybeActivateOnD1(env.DB,{accountId:reconciledDevice.currentAccountId,
