@@ -62,7 +62,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/agent/daily-stats` for D1 daily-stat upserts and best-effort user-history recomputation
 - `GET /api/agent/user-context` for account/device-scoped profile and history context
 - `POST /api/agent/categories/resolve` for D1-backed coarse app-category lookup and pending queue
-- `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for durable D1-backed presence and atomic heartbeat counters
+- `POST /api/agent/heartbeat`, `POST /api/agent/telemetry`, and `GET /api/agent/presence` for durable D1-backed presence and atomic heartbeat counters
 - `POST /api/agent/machine-summary` for validated machine inventory, D1 summary upsert, throttled uptime samples, and trusted machine-install/active-day/activation growth processing (joined operator read surfaces now cover summary/detail/actions, uptime, and daily stats; full DTO parity remains outstanding)
 - `POST /api/agent/action-events` for device-authenticated, idempotent action-event writes with per-batch device-profile reconciliation
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
