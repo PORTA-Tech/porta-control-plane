@@ -73,21 +73,29 @@ try {
       ['public', table]
     );
     const columns = cols.rows.map(row => row.column_name);
-    const result = await client.query(`SELECT * FROM public."${table}" ORDER BY 1`);
     const target = path.join(outDir, `${table}.jsonl`);
     const stream = createWriteStream(target, { encoding: 'utf8', flags: 'w' });
     const digest = createHash('sha256');
-    for (const row of result.rows) {
-      const line = JSON.stringify(row) + '\n';
-      stream.write(line);
-      digest.update(line);
+    const cursor = `reporta_export_${table}`;
+    await client.query(`DECLARE ${cursor} NO SCROLL CURSOR FOR SELECT * FROM public."${table}" ORDER BY 1`);
+    let rowCount = 0;
+    while (true) {
+      const batch = await client.query(`FETCH FORWARD 500 FROM ${cursor}`);
+      if (batch.rows.length === 0) break;
+      for (const row of batch.rows) {
+        const line = JSON.stringify(row) + '\n';
+        if (!stream.write(line)) await once(stream, 'drain');
+        digest.update(line);
+        rowCount += 1;
+      }
     }
+    await client.query(`CLOSE ${cursor}`);
     stream.end();
     await once(stream, 'finish');
     manifest.tables[table] = {
-      present: true, rowCount: result.rowCount, columns, sha256: digest.digest('hex')
+      present: true, rowCount, columns, sha256: digest.digest('hex')
     };
-    process.stdout.write(`Exported ${table}: ${result.rowCount} rows\\n`);
+    process.stdout.write(`Exported ${table}: ${rowCount} rows\\n`);
   }
   await client.query('COMMIT');
 } catch (error) {
