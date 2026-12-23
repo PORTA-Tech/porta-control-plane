@@ -20,7 +20,7 @@ describe('D1 machine action events', () => {
 
   it('reads machine-scoped and recent events in descending timestamp order with bounded limits', async () => {
     const rows = [{ payload_json: JSON.stringify(event) }];
-    const all = vi.fn(async () => ({ success: true, results: rows }));
+    const all = vi.fn(async <T = unknown>() => ({ success: true, results: rows as T[] }));
     const bind = vi.fn(() => statement);
     const statement: D1PreparedStatement = { bind, run: async () => ({ success: true }), first: async () => null, all };
     const db = { prepare: vi.fn(() => statement) } as unknown as D1Database;
