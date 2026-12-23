@@ -12,7 +12,7 @@ function statement(overrides: Partial<D1PreparedStatement> = {}): D1PreparedStat
   const value: D1PreparedStatement = {
     bind: vi.fn(() => value),
     run: vi.fn(async () => ({ success: true, meta: { changes: 1 } })),
-    first: vi.fn(async () => null),
+    first: vi.fn(async () => null) as D1PreparedStatement['first'],
     all: vi.fn(async () => ({ success: true, results: [] })),
     ...overrides
   };
