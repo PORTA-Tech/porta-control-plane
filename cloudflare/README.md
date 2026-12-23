@@ -203,3 +203,8 @@ The Cron is staging configuration only. The daily digest Cron and its email/dedu
 The Worker now exposes `POST /api/agent/narrative` for the six morning/midday/end-of-day and reply moments. It validates the account UUID, narrative kind, and user-authored task facts; grounds the prompt in supplied measurements plus D1 history; uses the configured Anthropic key; and preserves the source service's fail-soft `{ line: null }` behavior when the model is unavailable or returns unusable output.
 
 Unlike the source's isolate-local cache and daily counter, the Worker uses D1 for a cross-isolate per-account/day budget of 16 calls and cached check-in lines. This prevents retries and multiple isolates from multiplying model spend. The endpoint remains device-auth guarded; full enforce-mode ownership parity must be validated before production use.
+
+
+### Daily and weekly digest log persistence
+
+The D1 layer now ports the separate daily and weekly digest logs, including upsert semantics, account-level sent checks, and bounded recent-log reads. Daily and weekly deduplication remain separate so a weekly message can never suppress a daily one. The actual send routes, email builders, server-side digest Cron, and message-rotation behavior are still outstanding.
