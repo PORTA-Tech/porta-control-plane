@@ -86,7 +86,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     return json(await readSensitivePolicyOnD1(db));
   }
   if (url.pathname === '/v1/security/sensitive-policy/update' && method === 'POST') {
-    if (effectiveRole !== 'admin') { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rbac.revoke', 'role_denied'); return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403); }
+    if (effectiveRole !== 'admin') { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'security.sensitive_policy.update', 'role_denied'); return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403); }
     if (!requiresRecentReauth()) { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'security.sensitive_policy.update', 'reauth_required'); return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
       message: 'Re-authentication is required for this sensitive action.' }, 403); }
     let payload: Record<string, unknown> = {};
@@ -182,7 +182,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       return json({ ok: true, assignment });
     }
     if (url.pathname === '/v1/rbac/revoke' && method === 'POST') {
-      if (effectiveRole !== 'admin') { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'security.sensitive_policy.update', 'role_denied'); return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403); }
+      if (effectiveRole !== 'admin') { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rbac.revoke', 'role_denied'); return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403); }
       if (!requiresRecentReauth()) { await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rbac.revoke', 'reauth_required'); return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole,
         message: 'Re-authentication is required for this sensitive action.' }, 403); }
       let payload: Record<string, unknown> = {};
