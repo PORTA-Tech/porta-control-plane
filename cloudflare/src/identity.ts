@@ -380,8 +380,8 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
     return json(rolloutDryRunView(state.state));
   }
   if (url.pathname === '/v1/rollout/transitions' && method === 'GET') {
-    if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
-      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
     }
     const rawLimit = Number(url.searchParams.get('limit') ?? 200);
     const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(1000, Math.trunc(rawLimit))) : 200;
