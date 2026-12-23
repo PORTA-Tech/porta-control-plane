@@ -39,7 +39,9 @@ const filesystemFiles = [
   '.data/audit-decision-traces.ndjson',
   '.data/signed-intervention-commands.ndjson',
   '.data/audit-observability-metrics.json',
-  '.data/audit-alerts.ndjson'
+  '.data/audit-alerts.ndjson',
+  '.data/policy-engine-state.json',
+  'signer-public.pem'
 ];
 const hash = value => createHash('sha256').update(value).digest('hex');
 await mkdir(outDir, { recursive: true });
