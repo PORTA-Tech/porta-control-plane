@@ -58,7 +58,7 @@ async function emitMappedStatements(group, statements) {
     if (!batch.length) return;
     batchNo += 1;
     const file = path.join(outDir, `${group}-${String(batchNo).padStart(4, '0')}.sql`);
-    await writeFile(file, batch.join('\\n') + '\\n');
+    await writeFile(file, batch.join('\n') + '\n');
     if (apply) {
       const result = spawnSync('npx', ['wrangler', 'd1', 'execute', database, '--remote', '--file', file], {
         stdio: 'inherit', shell: process.platform === 'win32'
