@@ -47,7 +47,7 @@ function fakeDb() {
           const [now, typeA, typeB] = values;
           const result = [...rows.values()].filter(r => r.used_at_utc === null &&
             r.expires_at_utc > String(now) && (typeA === 'all' || r.code_type === typeB));
-          return { success: true, results: result as T[] };
+          return { success: true, results: result.map(row => ({ ...row, type: row.code_type })) as T[] };
         }
       };
       return statement;
