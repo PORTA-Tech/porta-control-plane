@@ -8,9 +8,7 @@ export async function wasMessageShownRecentlyOnD1(db:D1Database,accountId:string
 }
 export async function recordMessageShownOnD1(db:D1Database,accountId:string,messageKey:string,now=new Date()):Promise<void>{
  const stamp=now.toISOString(),cutoff=new Date(now.getTime()-SEVEN_DAYS_MS).toISOString();
- await db.batch([
-  db.prepare('DELETE FROM message_rotation WHERE shown_at_utc<?').bind(cutoff),
-  db.prepare('INSERT INTO message_rotation(account_id,message_key,shown_at_utc) VALUES(?,?,?) ON CONFLICT(account_id,message_key) DO UPDATE SET shown_at_utc=excluded.shown_at_utc')
-   .bind(accountId,messageKey,stamp)
- ]);
+ await db.prepare('DELETE FROM message_rotation WHERE shown_at_utc<?').bind(cutoff).run();
+ await db.prepare('INSERT INTO message_rotation(account_id,message_key,shown_at_utc) VALUES(?,?,?) ON CONFLICT(account_id,message_key) DO UPDATE SET shown_at_utc=excluded.shown_at_utc')
+  .bind(accountId,messageKey,stamp).run();
 }
