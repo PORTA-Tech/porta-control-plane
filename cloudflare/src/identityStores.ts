@@ -1,5 +1,6 @@
 import type { AccountProfile, OrganizationProfile, Membership, ConsentRecord } from '@porta/api-contracts';
 import type { StoredAuthUserRecord } from './authUsers.js';
+import { appendGrowthEventOnD1 } from './growthEvents.js';
 import type { D1Database } from './sentReports.js';
 
 function decode<T>(value: T | string): T { return typeof value === 'string' ? JSON.parse(value) as T : value; }
@@ -103,6 +104,13 @@ export async function ensureAuthAccountIdentity(
       };
       await upsertOrganization(db, organization);
       await upsertMembership(db, membership);
+      await appendGrowthEventOnD1(db, {
+        eventKey: `membership_joined:${membership.membershipId}`,
+        eventType: 'membership_joined', accountId: account.accountId,
+        userId: account.primaryEmail, orgId: organization.orgId,
+        occurredAtUtc: now, source: 'auto_workspace_provision',
+        metadata: { membershipId: membership.membershipId, membershipRole: membership.role }
+      });
     }
   }
 
