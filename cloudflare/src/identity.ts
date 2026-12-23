@@ -1,5 +1,6 @@
 import type { AccountProfile, DeviceProfile } from '@porta/api-contracts';
 import { listDailyStatsForAccountOnD1 } from './dailyStats.js';
+import { listDigestLogEntriesOnD1 } from './digestLogs.js';
 import { listUptimeSamplesOnD1 } from './machineUptime.js';
 import { listJoinedMachineActionEventsForMachineOnD1, listRecentJoinedMachineActionEventsOnD1 } from './fleetReadModels.js';
 import { findAuthUserRecordByUserId, updateAuthUserRecord } from './authUsers.js';
@@ -161,6 +162,12 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     if (!machineId) return json({ error: 'machineId is required' }, 400);
     const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
     return json(await listJoinedMachineActionEventsForMachineOnD1(db, machineId, Number.isFinite(parsedLimit) ? parsedLimit : 100));
+  }
+  if (url.pathname === '/v1/digest/log' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
+    const limit = Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100;
+    return json(await listDigestLogEntriesOnD1(db, limit));
   }
   if (url.pathname === '/v1/actions/recent' && method === 'GET') {
     if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
