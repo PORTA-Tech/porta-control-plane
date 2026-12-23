@@ -60,6 +60,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `POST /api/device/unlink-account`
 - `POST /api/device/issue-credential`
 - `POST /api/agent/daily-stats` for D1 daily-stat upserts and best-effort user-history recomputation
+- `GET /api/agent/user-context` for account/device-scoped profile and history context
 - `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
 - `POST /api/agent/machine-summary` for validated machine inventory and D1 summary upsert (partial port: account activation/growth and uptime sampling remain outstanding)
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
@@ -160,3 +161,10 @@ The D1 upsert and user-history recomputation are covered by unit tests. The hist
 After a daily-stats write, the Worker now recomputes the account's `user_history` row from D1 daily stats. It ports the source calculations for consecutive qualifying-day streak, focus trend, 30-day averages, all-time bests, day-of-week averages, weak hour, strong focus window, and average focus-episode duration. As in the source service, a history refresh failure does not reject an otherwise successful daily-stats upload.
 
 The D1 recomputation has unit coverage. The history read APIs and comparison/parity tests against a populated production snapshot are still required.
+
+
+### Agent user context (partial)
+
+The Worker now exposes `GET /api/agent/user-context?accountId=...`. It uses the same device-account access policy as the source route: in log mode a missing/mismatched device credential does not break existing clients, while enforce mode requires the authenticated device to be linked to the requested account. The response reads the account's first name and the D1 user-history fields used by the agent check-in UI.
+
+The response route is ported; full parity still depends on accurate imported account payloads and user-history backfill.
