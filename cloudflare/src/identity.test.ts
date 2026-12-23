@@ -131,4 +131,11 @@ describe('D1 identity self-service routes', () => {
     await expect(response?.json()).resolves.toMatchObject({ error_code: 'RBAC_DENIED' });
   });
 
+  it('applies the existing self-service role policy', async () => {
+    mocks.findAuthUserRecordByUserId.mockResolvedValueOnce({ ...user, role: 'agent' });
+    const response = await handleIdentity(request('/v1/me'), db);
+    expect(response?.status).toBe(403);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'RBAC_DENIED', user_role: 'agent' });
+  });
+
 });
