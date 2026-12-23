@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(), listMachineSummariesOnD1: vi.fn(), listPresenceOnD1: vi.fn(),
   listJoinedMachineSummariesOnD1: vi.fn(), getJoinedMachineSummaryOnD1: vi.fn(),
+  listJoinedMachineActionEventsForMachineOnD1: vi.fn(), listRecentJoinedMachineActionEventsOnD1: vi.fn(),
+  listUptimeSamplesOnD1: vi.fn(), listDailyStatsForAccountOnD1: vi.fn(),
   listSecurityRolesOnD1: vi.fn(), readSecurityPermissionsMatrixOnD1: vi.fn(), readPermissionsForRoleOnD1: vi.fn()
 }));
 
@@ -88,7 +90,9 @@ vi.mock('./operatorAuditStore.js', () => ({
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
 vi.mock('./machineSummaries.js', () => ({ listMachineSummariesOnD1: mocks.listMachineSummariesOnD1 }));
 vi.mock('./agentPresence.js', () => ({ listPresenceOnD1: mocks.listPresenceOnD1 }));
-vi.mock('./fleetReadModels.js', () => ({ listJoinedMachineSummariesOnD1: mocks.listJoinedMachineSummariesOnD1, getJoinedMachineSummaryOnD1: mocks.getJoinedMachineSummaryOnD1 }));
+vi.mock('./fleetReadModels.js', () => ({ listJoinedMachineSummariesOnD1: mocks.listJoinedMachineSummariesOnD1, getJoinedMachineSummaryOnD1: mocks.getJoinedMachineSummaryOnD1, listJoinedMachineActionEventsForMachineOnD1: mocks.listJoinedMachineActionEventsForMachineOnD1, listRecentJoinedMachineActionEventsOnD1: mocks.listRecentJoinedMachineActionEventsOnD1 }));
+vi.mock('./machineUptime.js', () => ({ listUptimeSamplesOnD1: mocks.listUptimeSamplesOnD1 }));
+vi.mock('./dailyStats.js', () => ({ listDailyStatsForAccountOnD1: mocks.listDailyStatsForAccountOnD1 }));
 vi.mock('./securityPermissions.js', () => ({
   listSecurityRolesOnD1: mocks.listSecurityRolesOnD1,
   readSecurityPermissionsMatrixOnD1: mocks.readSecurityPermissionsMatrixOnD1,
@@ -157,6 +161,10 @@ describe('D1 identity self-service routes', () => {
     mocks.listPresenceOnD1.mockResolvedValue([]);
     mocks.listJoinedMachineSummariesOnD1.mockResolvedValue([]);
     mocks.getJoinedMachineSummaryOnD1.mockResolvedValue(null);
+    mocks.listJoinedMachineActionEventsForMachineOnD1.mockResolvedValue([]);
+    mocks.listRecentJoinedMachineActionEventsOnD1.mockResolvedValue([]);
+    mocks.listUptimeSamplesOnD1.mockResolvedValue([]);
+    mocks.listDailyStatsForAccountOnD1.mockResolvedValue([]);
     mocks.listSecurityRolesOnD1.mockReturnValue([{ role: 'viewer' }]);
     mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({ rows: [] });
     mocks.readPermissionsForRoleOnD1.mockReturnValue(['read']);
@@ -198,6 +206,24 @@ describe('D1 identity self-service routes', () => {
     const detail = await handleIdentity(request('/v1/machines/machine-1'), db);
     expect(detail?.status).toBe(200);
     expect(mocks.getJoinedMachineSummaryOnD1).toHaveBeenCalledWith(db, 'machine-1');
+  });
+
+  it('serves D1 machine action, recent action, uptime and daily-stat reads', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.listJoinedMachineActionEventsForMachineOnD1.mockResolvedValue([{ machineId: 'machine-1', action: 'break' }]);
+    const actions = await handleIdentity(request('/v1/machines/machine-1/actions?limit=25'), db);
+    expect(actions?.status).toBe(200);
+    expect(mocks.listJoinedMachineActionEventsForMachineOnD1).toHaveBeenCalledWith(db, 'machine-1', 25);
+    const recent = await handleIdentity(request('/v1/actions/recent?limit=10'), db);
+    expect(recent?.status).toBe(200);
+    expect(mocks.listRecentJoinedMachineActionEventsOnD1).toHaveBeenCalledWith(db, 10);
+    const uptime = await handleIdentity(request('/v1/machines/machine-1/uptime?days=3'), db);
+    expect(uptime?.status).toBe(200);
+    expect(mocks.listUptimeSamplesOnD1).toHaveBeenCalledWith(db, 'machine-1', expect.any(String));
+    mocks.getJoinedMachineSummaryOnD1.mockResolvedValue({ machineId: 'machine-1', accountId: 'account-1' });
+    const stats = await handleIdentity(request('/v1/machines/machine-1/daily-stats?days=21'), db);
+    expect(stats?.status).toBe(200);
+    expect(mocks.listDailyStatsForAccountOnD1).toHaveBeenCalledWith(db, 'account-1', 21);
   });
 
   it('builds node snapshots from D1 machine summaries and presence', async () => {
