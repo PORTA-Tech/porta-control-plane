@@ -193,3 +193,47 @@ export async function listSecurityEventsOnD1(
       };
     }).sort((a, b) => Date.parse(b.timestamp_utc) - Date.parse(a.timestamp_utc));
 }
+
+export interface SensitivePolicyViewOnD1 {
+  reauth_window_minutes: number; require_2fa_override: boolean; sensitive_actions: string[];
+  blocked_missing_reauth_last_1h: number; expired_sessions: number; source: string; updated_at_utc: string | null;
+}
+const defaultSensitiveActions = ['rollout.promote','rollout.halt','rollout.rollback','policy.deploy','config.submit','rbac.assign','rbac.revoke'];
+export async function readSensitivePolicyOnD1(db: D1Database): Promise<SensitivePolicyViewOnD1> {
+  const row = await db.prepare(`SELECT reauth_window_minutes, require_2fa_override, sensitive_actions_json, updated_at_utc
+    FROM security_sensitive_policy WHERE policy_id = 'global' LIMIT 1`).first<{
+      reauth_window_minutes: number; require_2fa_override: number; sensitive_actions_json: string; updated_at_utc: string | null;
+    }>();
+  let actions = defaultSensitiveActions;
+  if (row?.sensitive_actions_json) {
+    try {
+      const parsed: unknown = JSON.parse(row.sensitive_actions_json);
+      if (Array.isArray(parsed)) actions = parsed.map(String);
+    } catch { /* retain safe defaults */ }
+  }
+  const blocked = (await listSecurityEventsOnD1(db, '1h')).filter(event =>
+    event.result === 'DENIED' && event.reason_code === 'REAUTH_REQUIRED').length;
+  return {
+    reauth_window_minutes: row && Number.isFinite(row.reauth_window_minutes) ? Math.max(1, Math.trunc(row.reauth_window_minutes)) : 10,
+    require_2fa_override: Boolean(row?.require_2fa_override),
+    sensitive_actions: actions, blocked_missing_reauth_last_1h: blocked, expired_sessions: 0,
+    source: 'control_plane', updated_at_utc: row?.updated_at_utc ?? new Date(Date.now() - 60 * 60 * 1000).toISOString()
+  };
+}
+export async function updateSensitivePolicyOnD1(
+  db: D1Database, input: { reauth_window_minutes: number; require_2fa_override: boolean }
+): Promise<SensitivePolicyViewOnD1> {
+  if (!Number.isFinite(input.reauth_window_minutes) || input.reauth_window_minutes < 1) throw new Error('Invalid re-authentication window');
+  const current = await readSensitivePolicyOnD1(db);
+  const updatedAt = new Date().toISOString();
+  await db.prepare(`INSERT INTO security_sensitive_policy
+    (policy_id, reauth_window_minutes, require_2fa_override, sensitive_actions_json, updated_at_utc)
+    VALUES ('global', ?, ?, ?, ?)
+    ON CONFLICT(policy_id) DO UPDATE SET reauth_window_minutes = excluded.reauth_window_minutes,
+      require_2fa_override = excluded.require_2fa_override, sensitive_actions_json = excluded.sensitive_actions_json,
+      updated_at_utc = excluded.updated_at_utc`).bind(
+        Math.max(1, Math.trunc(input.reauth_window_minutes)), input.require_2fa_override ? 1 : 0,
+        JSON.stringify(current.sensitive_actions), updatedAt
+      ).run();
+  return readSensitivePolicyOnD1(db);
+}
