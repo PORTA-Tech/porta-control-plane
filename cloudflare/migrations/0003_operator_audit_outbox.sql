@@ -26,3 +26,14 @@ CREATE TABLE IF NOT EXISTS audit_outbox (
 CREATE INDEX IF NOT EXISTS idx_audit_outbox_pending
   ON audit_outbox (created_at_utc)
   WHERE delivered_at_utc IS NULL;
+
+CREATE TABLE IF NOT EXISTS audit_dispatch_log (
+  dispatch_id TEXT PRIMARY KEY,
+  outbox_id TEXT NOT NULL UNIQUE,
+  dedupe_key TEXT NOT NULL UNIQUE,
+  topic TEXT NOT NULL,
+  dispatched_at_utc TEXT NOT NULL,
+  payload_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_dispatch_log_time
+  ON audit_dispatch_log (dispatched_at_utc DESC);
