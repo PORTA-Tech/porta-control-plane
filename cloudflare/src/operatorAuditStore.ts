@@ -402,7 +402,7 @@ export interface ConfigLedgerRecordOnD1 {
 }
 export interface ConfigLedgerIntegrityOnD1 { ok: boolean; index?: number; reason?: 'hash_mismatch' | 'broken_chain'; }
 async function sha256HexOnD1(value: string): Promise<string> {
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', asAuditArrayBuffer(new TextEncoder().encode(value))));
   return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
 }
 export async function readConfigLedgerOnD1(db: D1Database): Promise<ConfigLedgerRecordOnD1[]> {
