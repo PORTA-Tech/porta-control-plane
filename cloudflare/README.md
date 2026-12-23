@@ -78,3 +78,14 @@ This is a storage-layer port only. The Express authentication controllers and mi
 
 
 The D1 user-record module (`src/authUsers.ts`) now ports user lookup, listing, create, profile/status update, and password-hash update operations. It deliberately accepts an already-derived password hash instead of hashing passwords itself. That separation prevents accidentally replacing the existing `scrypt-v1` password format with an incompatible algorithm during the database migration. The Workers-compatible scrypt implementation and end-to-end login integration remain outstanding.
+
+
+### Device storage port (in progress)
+
+The D1 branch now includes:
+
+- `src/deviceCredentials.ts`: cryptographically random 256-bit base64url device secrets, SHA-256 hashing and verification using Web Crypto, credential rotation/revocation, and best-effort issuance audit logging.
+- `src/devices.ts`: D1 device profile upsert, lookup, account/organization listing, and deletion.
+- `src/deviceCredentials.test.ts`: tests secret format, SHA-256 verification and malformed-hash rejection.
+
+These modules are not yet wired into the Worker authentication routes. The API controllers still need to be ported, including the exact bootstrap/account-session authorization checks and the one-time plaintext-secret response. Tests are authored but not run here.
