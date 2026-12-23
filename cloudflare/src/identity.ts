@@ -27,7 +27,7 @@ async function accountForUser(db: D1Database, userId: string): Promise<{ user: N
     authProvider: user.auth_provider ?? existing?.authProvider ?? 'local',
     lastLoginAt: existing?.lastLoginAt ?? null,
     createdAt: existing?.createdAt ?? now,
-    updatedAt: now
+    updatedAt: existing?.updatedAt ?? now
   };
   if (account.status !== 'active') return null;
   await upsertAccount(db, account);
