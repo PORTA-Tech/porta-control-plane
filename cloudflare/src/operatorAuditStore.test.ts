@@ -7,7 +7,7 @@ import type { D1Database } from './sentReports.js';
 function database() {
   const batch = vi.fn(async (statements: unknown[]) => statements.map(() => ({ success: true, meta: { changes: 1 } })));
   const all = vi.fn(async () => ({ results: [] as Array<Record<string, unknown>> }));
-  const first = vi.fn(async () => ({ queued: 4, delivered: 3, pending: 1 } as Record<string, unknown> | null));
+  const first = vi.fn<() => Promise<Record<string, unknown> | null>>(async () => ({ queued: 4, delivered: 3, pending: 1 }));
   const run = vi.fn(async () => ({ meta: { changes: 1 } }));
   const statement = { bind: vi.fn(), all, first, run };
   statement.bind.mockImplementation(() => statement);
@@ -164,7 +164,7 @@ describe('D1 operator audit and outbox', () => {
       created_at_utc: '2026-12-23T08:00:00.000Z', payload_json: '{"eventId":"event-1"}',
       delivered_at_utc: null, attempts: 0, last_error: null
     }] });
-    batch.mockResolvedValue([{ meta: { changes: 1 } }, { meta: { changes: 1 } }]);
+    batch.mockResolvedValue([{ success: true, meta: { changes: 1 } }, { success: true, meta: { changes: 1 } }]);
     await expect(dispatchAuditOutboxOnD1(db, 10)).resolves.toEqual({
       scanned: 1, delivered: 1, skipped: 0, failed: 0
     });
