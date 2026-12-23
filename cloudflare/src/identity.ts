@@ -204,6 +204,8 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
   } else {
     const configuredKey = env.PORTA_OPERATOR_KEY;
     const suppliedKey = request.headers.get('x-operator-key');
+    const hasHeaderAuthAttempt = Boolean(suppliedKey || request.headers.get('x-operator-id') || request.headers.get('x-operator-role'));
+    if (!hasHeaderAuthAttempt) return json({ error_code: 'SESSION_REQUIRED', message: 'Interactive account session is required.' }, 401);
     const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
     const roleValue = request.headers.get('x-operator-role')?.trim().toLowerCase() ?? '';
     const allowed = ['viewer','operator','admin','auditor','developer','agent'];
