@@ -76,6 +76,15 @@ The desktop-to-Worker contract to exercise includes:
 - Client reports: GET /api/reports/sender; POST /api/reports/summary, /api/reports/preview, /api/reports/send; DELETE /api/reports/:reportId.
 - Public permanent report page: GET /r/:pageToken.
 
+Before desktop tests, run the read-only staging Worker/D1 smoke checks (they perform no writes):
+
+~~~powershell
+$env:REPORTA_STAGING_BASE_URL = "https://reporta-control-plane-staging.<your-workers-subdomain>.workers.dev"
+node cloudflare/scripts/staging-smoke.mjs
+~~~
+
+The smoke test requires HTTPS on a staging-named workers.dev hostname. It checks the Worker's health response, verifies that the operator system-health route rejects unauthenticated access, and makes an intentionally unknown public report-token lookup that must return 404 (not a D1/Worker 503). It does not create data or send email. Do not point it at production.
+
 The rehearsal must use a dedicated test account/device and test recipient email. Verify registration and device credential storage, linked-account ownership, a full daily-stat upload, preview/send idempotency, unknown send outcome handling, delete behavior, permanent-link rendering after a Worker restart, and the same frozen HTML before/after import. Then run daily/weekly scheduled jobs with duplicate and failure cases. Record response status, latency, and non-sensitive correlation IDs only.
 
 ## 6. Remaining work / explicit limitations
