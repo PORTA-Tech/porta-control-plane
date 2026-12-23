@@ -5,6 +5,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { resolveAssignedRoleForUserOnD1 } from './rbacStore.js';
+import { listOperatorAuditEventsOnD1 } from './operatorAuditStore.js';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -56,6 +57,29 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
   }
   const { user, account } = context;
   const effectiveRole = await resolveAssignedRoleForUserOnD1(db, user.user_id, user.role);
+  if (url.pathname.startsWith('/v1/audit/')) {
+    if (effectiveRole !== 'admin') {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole,
+        message: 'You do not have permission to execute this action.' }, 403);
+    }
+    if (method === 'GET' && ['/v1/audit/events', '/v1/audit/rollout-events', '/v1/audit/ledger-view'].includes(url.pathname)) {
+      const rawLimit = Number(url.searchParams.get('limit') ?? (url.pathname.endsWith('ledger-view') ? 500 : 200));
+      const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(1000, Math.trunc(rawLimit))) : 200;
+      let events = await listOperatorAuditEventsOnD1(db, limit);
+      if (url.pathname.endsWith('/ledger-view')) {
+        const actor = url.searchParams.get('actor')?.trim() ?? '';
+        const action = url.searchParams.get('action')?.trim() ?? '';
+        const from = Date.parse(url.searchParams.get('from') ?? '');
+        const to = Date.parse(url.searchParams.get('to') ?? '');
+        events = events.filter(event => (!actor || event.actorId === actor) && (!action || event.action === action)
+          && (!Number.isFinite(from) || Date.parse(event.occurredAtUtc) >= from)
+          && (!Number.isFinite(to) || Date.parse(event.occurredAtUtc) <= to));
+      }
+      return json(events);
+    }
+    return json({ error: 'Route not yet migrated' }, 501);
+  }
+
   const selfServiceRoutes = [
     ['GET', '/v1/me'],
     ['PATCH', '/v1/me/profile'],
