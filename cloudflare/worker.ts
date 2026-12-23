@@ -33,6 +33,7 @@ interface Env {
   CONTROL_PLANE_PUBLIC_KEY_PEM?: string;
   CONTROL_PLANE_TRUSTED_ISSUERS?: string;
   CONTROL_PLANE_CLOCK_SKEW_MS?: string;
+  NODE_STALE_HEARTBEAT_SECONDS?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
