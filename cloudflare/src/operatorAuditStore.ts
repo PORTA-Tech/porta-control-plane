@@ -364,3 +364,33 @@ export async function verifyDecisionTraceOnD1(
   return { trace_id: trace.trace_id, result: differences.length === 0 && signatureOk ? 'match' : 'mismatch',
     differences, signature_verification: signatureOk ? 'verified' : 'invalid' };
 }
+
+export interface AuditMetricOnD1 {
+  metric_name: string; value: number; labels: Record<string, string>;
+}
+function canonicalMetricLabels(labels: Record<string, string>): string {
+  const ordered = Object.fromEntries(Object.entries(labels).sort(([a], [b]) => a.localeCompare(b)));
+  return JSON.stringify(ordered);
+}
+export async function incrementAuditMetricOnD1(
+  db: D1Database, metricName: string, amount: number, labels: Record<string, string> = {}
+): Promise<void> {
+  const name = metricName.trim();
+  if (!name || !Number.isFinite(amount)) throw new Error('Invalid audit metric');
+  const labelsJson = canonicalMetricLabels(labels);
+  const key = name + ':' + labelsJson;
+  await db.prepare(`INSERT INTO audit_metrics (metric_key, metric_name, value, labels_json, updated_at_utc)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(metric_key) DO UPDATE SET value = audit_metrics.value + excluded.value,
+      updated_at_utc = excluded.updated_at_utc`).bind(key, name, amount, labelsJson, new Date().toISOString()).run();
+}
+export async function readAuditMetricsOnD1(db: D1Database): Promise<AuditMetricOnD1[]> {
+  const result = await db.prepare(`SELECT metric_name, value, labels_json FROM audit_metrics ORDER BY metric_name ASC`).all<{
+    metric_name: string; value: number; labels_json: string;
+  }>();
+  return (result.results ?? []).map(row => {
+    let labels: Record<string, string> = {};
+    try { labels = JSON.parse(row.labels_json) as Record<string, string>; } catch { /* use safe empty labels */ }
+    return { metric_name: row.metric_name, value: Number(row.value), labels };
+  });
+}
