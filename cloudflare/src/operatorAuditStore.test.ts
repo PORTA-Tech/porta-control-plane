@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -34,6 +34,18 @@ describe('D1 operator audit and outbox', () => {
     expect(statement.bind).toHaveBeenCalledWith(1);
     expect(all).toHaveBeenCalledTimes(2);
   });
+  it('appends a hashed configuration ledger record to D1', async () => {
+    const { db, run } = database();
+    const record = await appendConfigLedgerRecordOnD1(db, {
+      configSeq: 1, configVersion: '1.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z',
+      issuerId: 'operator-1', payload: { feature: true }, rolloutStatus: 'applied'
+    });
+    expect(record.hash).toMatch(/^[a-f0-9]{64}$/);
+    expect(run).toHaveBeenCalledTimes(1);
+    await expect(readConfigLedgerOnD1(db)).resolves.toEqual([]);
+    await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: true });
+  });
+
   it('increments and reads D1 audit metrics with canonical labels', async () => {
     const { db, run, all, statement } = database();
     await incrementAuditMetricOnD1(db, 'audit_access_denied_total', 2, { reason: 'role_denied', scope: 'fleet' });
