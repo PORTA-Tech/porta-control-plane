@@ -11,6 +11,7 @@ import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
 import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.js';
 import { getKnownCategories, queueUnknownCategories } from './src/appCategoryLabelStore.js';
 import { hasTrustworthySummaryActivity, recordMachineInstalledOnD1, recordActiveDayAndMaybeActivateOnD1 } from './src/growthActivity.js';
+import { runAppCategoryCategorizationOnD1 } from './src/appCategoryWorker.js';
 
 interface Env {
   DB: D1Database;
@@ -373,5 +374,9 @@ export default {
       'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     });
+  },
+  async scheduled(_controller: { cron: string }, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
+    if (!env.ANTHROPIC_API_KEY) return;
+    ctx.waitUntil(runAppCategoryCategorizationOnD1(env.DB, env.ANTHROPIC_API_KEY));
   }
 };
