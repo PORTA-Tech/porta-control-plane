@@ -911,7 +911,7 @@ async function maybeEmitVerdictEvents(db: D1Database,runtime: ExperimentRuntime,
   runtime.lastVerdict = verdict.status;
 }
 
-export async function evaluateExperimentOnD1(db: D1Database, input: {
+async function evaluateExperimentUnlockedOnD1(db: D1Database, input: {
   actorId: string; definition: ExperimentDefinitionInput; env?: Record<string, unknown>;
 }): Promise<ExperimentEvaluationView> {
   const definition = normalizeDefinition(input.definition);
@@ -1038,6 +1038,27 @@ export async function evaluateExperimentOnD1(db: D1Database, input: {
   };
 }
 
+
+async function withExperimentLock<T>(db: D1Database, work: () => Promise<T>): Promise<T> {
+  const owner = crypto.randomUUID();
+  const now = new Date();
+  const lease = new Date(now.getTime() + 120_000).toISOString();
+  const acquired = await db.prepare(`UPDATE experiment_evaluation_lock SET owner_token=?,lease_until_utc=?
+    WHERE lock_id='experiment-evaluation' AND (owner_token IS NULL OR lease_until_utc IS NULL OR lease_until_utc<=?)`)
+    .bind(owner, lease, now.toISOString()).run();
+  if ((acquired.meta?.changes ?? 0) !== 1) throw new Error('Experiment operation is already running; retry shortly.');
+  try { return await work(); }
+  finally {
+    await db.prepare(`UPDATE experiment_evaluation_lock SET owner_token=NULL,lease_until_utc=NULL
+      WHERE lock_id='experiment-evaluation' AND owner_token=?`).bind(owner).run();
+  }
+}
+export async function evaluateExperimentOnD1(db: D1Database, input: {
+  actorId: string; definition: ExperimentDefinitionInput; env?: Record<string, unknown>;
+}): Promise<ExperimentEvaluationView> {
+  return withExperimentLock(db, () => evaluateExperimentUnlockedOnD1(db, input));
+}
+
 export async function listExperimentEventsOnD1(db: D1Database, input: {
   experimentId?: string; limit?: number;
 }): Promise<ExperimentLifecycleEventView[]> {
@@ -1053,7 +1074,7 @@ export async function listExperimentEventsOnD1(db: D1Database, input: {
   }));
 }
 
-export async function stopExperimentOnD1(db: D1Database, input: {
+async function stopExperimentUnlockedOnD1(db: D1Database, input: {
   actorId: string; experimentId: string; reason?: string;
 }): Promise<{ stopped: boolean; experiment_id: string }> {
   const row = await db.prepare('SELECT experiment_id,runtime_key,definition_json,last_verdict,state,events_json FROM experiments WHERE experiment_id=?')
@@ -1072,4 +1093,10 @@ export async function stopExperimentOnD1(db: D1Database, input: {
     experimentId: runtime.experimentId, name: runtime.definition.name, reason: input.reason ?? 'operator_stop'
   });
   return { stopped: true, experiment_id: input.experimentId };
+}
+
+export async function stopExperimentOnD1(db: D1Database, input: {
+  actorId: string; experimentId: string; reason?: string;
+}): Promise<{ stopped: boolean; experiment_id: string }> {
+  return withExperimentLock(db, () => stopExperimentUnlockedOnD1(db, input));
 }
