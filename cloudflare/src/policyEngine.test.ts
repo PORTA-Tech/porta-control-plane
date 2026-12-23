@@ -84,7 +84,7 @@ const cpuRequest = (timestamp: string, extra: Record<string, unknown> = {}) => (
 
 describe('Cloudflare D1 policy engine', () => {
   it('evaluates, applies limits, persists state, and signs commands and decision traces', async () => {
-    const { db, commands, traces, audit } = database();
+    const { db, commands, traces, audit, metrics } = database();
     const result = await evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), signingKey());
     expect(result.triggered_policy_ids_in_order).toEqual(['018f9b74-ff6a-7b10-baa1-6f4e77a2d901']);
     expect(result.signed_commands[0]).toMatchObject({
@@ -129,6 +129,8 @@ describe('Cloudflare D1 policy engine', () => {
     expect(traceSignature).toMatchObject({ algorithm: 'Ed25519', key_id: 'cp-root-key-01' });
     expect(verify(null, Buffer.from(traceHash, 'utf8'), signingKeyForVerification,
       Buffer.from(traceSignature.signature, 'base64'))).toBe(true);
+    expect([...metrics.keys()].some(key => key.startsWith('audit_traces_written_total:'))).toBe(true);
+    expect([...metrics.keys()].some(key => key.startsWith('correlation_trace_complete_total:'))).toBe(true);
     expect(audit).toHaveLength(2);
     await expect(getPolicyEngineStateOnD1(db, 'prod', 'payments-api')).resolves.toMatchObject({ replicas: 10, version: 1 });
   });
