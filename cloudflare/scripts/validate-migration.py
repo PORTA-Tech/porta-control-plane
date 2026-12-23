@@ -27,7 +27,7 @@ expected = {
     "cohort_trend_samples", "cohort_regression_events", "cohort_evaluation_lock",
     "experiments", "experiment_lifecycle_events", "experiment_evaluation_lock",
     "system_api_samples", "system_ui_samples", "system_stream_transitions",
-    "system_stream_age_samples", "system_stream_state"
+    "system_stream_age_samples", "system_stream_state", "system_health_evaluation_lock"
 }
 missing = expected - tables
 if missing:
