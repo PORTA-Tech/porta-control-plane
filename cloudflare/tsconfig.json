@@ -12,7 +12,7 @@
     "noEmit": true,
     "rootDir": "..",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
-    "types": ["node", "vitest/globals"]
+    "types": ["node"]
   },
   "include": ["./**/*.ts", "../src/store/authUserStore.ts"],
   "exclude": ["../node_modules"]
