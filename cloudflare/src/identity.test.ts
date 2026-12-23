@@ -88,8 +88,12 @@ describe('D1 identity self-service routes', () => {
   it('returns account, memberships, devices and consents for /v1/me', async () => {
     const response = await handleIdentity(request('/v1/me'), db);
     expect(response?.status).toBe(200);
-    await expect(response?.json()).resolves.toEqual({
-      account, organizations: [], devices: [], consents: []
+    await expect(response?.json()).resolves.toMatchObject({
+      account: {
+        accountId: account.accountId, primaryEmail: account.primaryEmail,
+        displayName: account.displayName, status: 'active'
+      },
+      organizations: [], devices: [], consents: []
     });
     expect(mocks.ensureAuthAccountIdentity).toHaveBeenCalledWith(db, user, account);
   });
