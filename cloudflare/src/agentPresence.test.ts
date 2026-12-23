@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { listPresence, recordHeartbeat, recordTelemetryBatch } from './agentPresence.js';
+import { clearPresenceForTests, listPresence, recordHeartbeat, recordTelemetryBatch } from './agentPresence.js';
 
 describe('agent presence', () => {
-  beforeEach(() => { listPresence().forEach(row => { /* map is intentionally isolate-local */ void row; }); });
+  beforeEach(() => { clearPresenceForTests(); });
   it('requires an agent id and counts heartbeats', () => {
     expect(recordHeartbeat({})).toBeNull();
     expect(recordHeartbeat({agentId:'agent-1',timestampUtc:'2026-12-23T08:00:00.000Z'}))
