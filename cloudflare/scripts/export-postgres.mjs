@@ -11,7 +11,7 @@
  */
 import { createHash } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readFile, readdir, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { once } from 'node:events';
 import pg from 'pg';
@@ -45,7 +45,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 await mkdir(outDir, { recursive: true });
 const client = new Client({
   connectionString: databaseUrl,
-  ssl: /render\\.com/i.test(databaseUrl) || /sslmode=require/i.test(databaseUrl)
+  ssl: /render\.com/i.test(databaseUrl) || /sslmode=require/i.test(databaseUrl)
     ? { rejectUnauthorized: false } : undefined
 });
 const manifest = {
