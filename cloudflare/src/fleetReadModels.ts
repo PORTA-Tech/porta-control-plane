@@ -1,4 +1,6 @@
 import type { D1Database } from './sentReports.js';
+import type { MachineActionEvent } from '@porta/api-contracts';
+import { listMachineActionEventsForMachineOnD1, listRecentMachineActionEventsOnD1 } from './machineActions.js';
 import { getAccount, getOrganization, listMembershipsForAccount } from './identityStores.js';
 import { getDeviceProfile } from './devices.js';
 import { listMachineSummariesOnD1, type MachineSummary } from './machineSummaries.js';
@@ -71,4 +73,41 @@ export async function getJoinedMachineSummaryOnD1(db: D1Database, machineId: str
   const row = rows.find(item => item.machineId === machineId);
   if (!row) return null;
   return joinOne(db, row, latestVersion(rows), Date.now());
+}
+
+export type JoinedMachineActionOnD1 = MachineActionEvent & {
+  displayName: string | null; primaryEmail: string | null; orgName: string | null; role: string | null;
+  deviceStatus: string | null; deviceRevokedAt: string | null;
+};
+async function joinActionOnD1(db: D1Database, row: MachineActionEvent): Promise<JoinedMachineActionOnD1> {
+  const accountId = typeof row.accountId === 'string' ? row.accountId : null;
+  const orgId = typeof row.orgId === 'string' ? row.orgId : null;
+  const deviceId = typeof row.deviceId === 'string' ? row.deviceId : null;
+  const [account, device, organization, memberships] = await Promise.all([
+    accountId ? getAccount(db, accountId) : Promise.resolve(null),
+    deviceId ? getDeviceProfile(db, deviceId) : Promise.resolve(null),
+    orgId ? getOrganization(db, orgId) : Promise.resolve(null),
+    accountId ? listMembershipsForAccount(db, accountId) : Promise.resolve([])
+  ]);
+  const membership = accountId && orgId
+    ? memberships.filter(item => item.accountId === accountId && item.orgId === orgId)
+      .find(item => item.status === 'active') ?? memberships.find(item => item.status === 'invited') ?? null
+    : null;
+  return {
+    ...row, displayName: account?.displayName ?? null, primaryEmail: account?.primaryEmail ?? null,
+    orgName: organization?.orgName ?? null, role: membership?.role ?? null,
+    deviceStatus: device?.status ?? null, deviceRevokedAt: device?.revokedAt ?? null
+  };
+}
+export async function listJoinedMachineActionEventsForMachineOnD1(
+  db: D1Database, machineId: string, limit = 100
+): Promise<JoinedMachineActionOnD1[]> {
+  const rows = await listMachineActionEventsForMachineOnD1(db, machineId, limit);
+  return Promise.all(rows.map(row => joinActionOnD1(db, row)));
+}
+export async function listRecentJoinedMachineActionEventsOnD1(
+  db: D1Database, limit = 100
+): Promise<JoinedMachineActionOnD1[]> {
+  const rows = await listRecentMachineActionEventsOnD1(db, limit);
+  return Promise.all(rows.map(row => joinActionOnD1(db, row)));
 }
