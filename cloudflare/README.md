@@ -215,3 +215,10 @@ The D1 layer now ports the separate daily and weekly digest logs, including upse
 The Worker now ports the production weekly email builder and authenticated `POST /api/agent/weekly-digest` route. It validates the account and week dates, checks device/account access, uses a separate weekly log, reserves one send per account/week with a D1 claim (including stale-claim recovery), sends through Resend, and records the outcome. The weekly email builder is covered by the original production regression tests copied into the Cloudflare test suite.
 
 Daily digest delivery, the server-side daily fallback cron, and message rotation integration into the daily email builder remain outstanding.
+
+
+### Daily digest delivery
+
+The Worker now ports the production daily digest email renderer and authenticated `POST /api/agent/daily-digest` route. It preserves the production Dubai send-window and future-date guards, the one-hour minimum activity threshold, account-wide duplicate suppression, the daily email layout, Ari's task-grounded narrative call, and the D1 daily-stats/history update. A D1 account/date claim prevents concurrent sends and allows stale/failed claims to be recovered without weakening the duplicate-send guard.
+
+The server-side fallback Cron for accounts whose machines are offline at send time is not yet ported. Message-template rotation is stored in D1, but the live daily email path uses the current task-grounded narrative rather than the legacy template selector.
