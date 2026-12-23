@@ -564,6 +564,16 @@ describe('D1 identity self-service routes', () => {
     const unconfigured = await handleIdentity(valid, db, {});
     expect(unconfigured?.status).toBe(401);
     await expect(unconfigured?.json()).resolves.toMatchObject({ error_code: 'OPERATOR_KEY_NOT_CONFIGURED' });
+    const headerAdminWrite = new Request('https://reporta.example/v1/rbac/assign', {
+      method: 'POST', headers: {
+        'Content-Type': 'application/json', 'x-operator-id': 'console-admin',
+        'x-operator-role': 'admin', 'x-operator-key': 'secret'
+      },
+      body: JSON.stringify({ user_id: 'person@example.com', role: 'viewer', scope: 'fleet', scope_id: 'global' })
+    });
+    const write = await handleIdentity(headerAdminWrite, db, { PORTA_OPERATOR_KEY: 'secret' });
+    expect(write?.status).toBe(200);
+    expect(mocks.assignRbacRoleOnD1).toHaveBeenCalledWith(db, expect.objectContaining({ assigned_by: 'console-admin' }));
   });
 
   it('requires an interactive bearer session', async () => {
