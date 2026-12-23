@@ -63,7 +63,7 @@ The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access mo
 - `GET /api/agent/user-context` for account/device-scoped profile and history context
 - `POST /api/agent/categories/resolve` for D1-backed coarse app-category lookup and pending queue
 - `POST /api/agent/heartbeat` and `POST /api/agent/telemetry` for process-local presence (not fleet-wide durable state)
-- `POST /api/agent/machine-summary` for validated machine inventory and D1 summary upsert (partial port: account activation/growth and uptime sampling remain outstanding)
+- `POST /api/agent/machine-summary` for validated machine inventory, D1 summary upsert, throttled uptime samples, and trusted machine-install/active-day/activation growth processing (operator read surfaces and full DTO parity remain outstanding)
 - `/api/reports/*` for sender lookup, summary, preview, send, and deletion
 - `POST /api/auth/login`, `POST /api/auth/register`, `POST /api/auth/refresh`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/reauth`, `PATCH /api/auth/profile`, `POST /api/auth/change-password`, `POST /api/auth/forgot-password/reset`, and `GET /api/auth/access-help`, plus `GET /api/auth/users`
 - Admin-only `POST /api/auth/admin/signup-code`, `POST /api/auth/admin/password-reset-code`, and `GET /api/auth/admin/codes`
@@ -142,7 +142,7 @@ The report handler includes the four user-facing report operations (sender, summ
 
 The Worker now accepts `POST /api/agent/machine-summary`. It validates the required machine/runtime fields, normalizes canonical focus-episode fields and their legacy continuity aliases, and upserts the complete normalized report into `machine_summaries.payload_json`. Reports without a valid device credential remain visible as anonymous inventory; supplied account and organization IDs are discarded. A valid credential only authenticates its own device ID. The D1 device profile is refreshed without allowing an anonymous report to link a device to an account.
 
-This is not yet full parity with the Express route. Uptime sampling, machine-install and active-day growth events, account activation, the machine-summary read/ack endpoints, and parity coverage for all optional DTO fields still need to be ported. CI tests cover the validator/normalizer; passing CI is not evidence of full endpoint parity.
+This is not yet full parity with the Express route. The machine-summary operator read surfaces and full parity coverage for all optional DTO fields still need to be ported. CI tests cover the validator/normalizer; passing CI is not evidence of full endpoint parity.
 
 
 ### Agent heartbeat and telemetry (partial)
@@ -176,3 +176,10 @@ The response route is ported; full parity still depends on accurate imported acc
 The Worker now exposes `POST /api/agent/categories/resolve`. It validates the agent ID, caps the request to 100 tokens, accepts only coarse lowercase alphanumeric/hyphen tokens (never raw URLs or window titles), returns known non-pending mappings, and idempotently queues previously unseen tokens in D1. The D1 store preserves operator overrides against later LLM/curated writes.
 
 The agent-facing lookup/queue path is ported and tested. The operator category list/override APIs and scheduled categorization worker are not yet ported; they remain unavailable rather than being exposed without the full operator RBAC boundary.
+
+
+### Machine-summary growth and uptime
+
+The trusted machine-summary path now records idempotent `machine_installed` growth events, samples machine uptime no more frequently than every five minutes per Worker isolate, and records account active days only when the linked device is active and the report meets the source agent-version/activity-trust rule. It also evaluates the existing activation prerequisites: eligible account, active membership, linked active device, accepted device-capture consent, and an active day. These events are persisted in D1 with stable event keys.
+
+Uptime sampling is best-effort and isolate-throttled, matching the source service's in-process throttle model. The remaining operator machine read surfaces and full populated-data parity checks are still required.
