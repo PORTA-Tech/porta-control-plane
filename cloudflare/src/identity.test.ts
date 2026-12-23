@@ -312,7 +312,7 @@ describe('D1 identity self-service routes', () => {
   });
 
   it('reads decision traces and verifies replay only for permitted roles', async () => {
-    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('auditor');
     const traces = await handleIdentity(request('/v1/audit/decision-traces?limit=30'), db);
     expect(traces?.status).toBe(200);
     expect(mocks.listDecisionTracesOnD1).toHaveBeenCalledWith(db, 30);
