@@ -92,6 +92,8 @@ describe('D1 experiment evaluation', () => {
     const listed = await listExperimentEventsOnD1(db, { experimentId: result.experiment_id });
     expect(listed.length).toBeGreaterThanOrEqual(2);
     expect(listed.some(event => event.type === 'ExperimentStarted')).toBe(true);
+    const globalFallback = await listExperimentEventsOnD1(db, { experimentId: 'unknown-experiment' });
+    expect(globalFallback.length).toBeGreaterThanOrEqual(2);
   });
 
   it('stops an existing experiment and records the operator event', async () => {
