@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -34,6 +34,18 @@ describe('D1 operator audit and outbox', () => {
     expect(statement.bind).toHaveBeenCalledWith(1);
     expect(all).toHaveBeenCalledTimes(2);
   });
+  it('reads and updates the D1 sensitive policy using safe defaults', async () => {
+    const { db, run } = database();
+    await expect(readSensitivePolicyOnD1(db)).resolves.toMatchObject({
+      reauth_window_minutes: 10, require_2fa_override: false,
+      sensitive_actions: ['rollout.promote', 'rollout.halt', 'rollout.rollback', 'policy.deploy', 'config.submit', 'rbac.assign', 'rbac.revoke']
+    });
+    await expect(updateSensitivePolicyOnD1(db, {
+      reauth_window_minutes: 20, require_2fa_override: true
+    })).resolves.toMatchObject({ reauth_window_minutes: 10 });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it('reads credential issuance records without exposing credential hashes', async () => {
     const { db, all } = database();
     all.mockResolvedValue({ results: [{
