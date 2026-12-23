@@ -435,7 +435,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
     if (!userId || !displayName || !password) {
       return json({ error_code: 'VALIDATION_ERROR', message: 'user_id, display_name and password are required.' }, 400);
     }
-    if (userId.length < 5 || userId.length > 128 || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(userId)) {
+    if (userId.length < 5 || userId.length > 128 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userId)) {
       return json({ error_code: 'INVALID_USER_ID', message: 'user_id must be a valid email address.' }, 400);
     }
     const allowedRoles = new Set(['viewer', 'developer', 'auditor', 'operator', 'admin']);
@@ -451,7 +451,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
       return json({ error_code: 'USER_EXISTS', message: 'User already exists.' }, 409);
     }
     if (env.AUTH_REQUIRE_SIGNUP_CODE === 'true') {
-      if (!/^\\d{6}$/.test(signupCode)) return json({ error_code: 'INVALID_SIGNUP_CODE', message: 'signup_code must be a 6-digit code issued by admin.' }, 400);
+      if (!/^\d{6}$/.test(signupCode)) return json({ error_code: 'INVALID_SIGNUP_CODE', message: 'signup_code must be a 6-digit code issued by admin.' }, 400);
       const consumed = await consumeSignupCode(env.DB, signupCode);
       if (!consumed.ok) return json(consumed, 400);
     }
