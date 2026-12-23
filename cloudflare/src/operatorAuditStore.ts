@@ -443,3 +443,130 @@ export async function verifyConfigLedgerIntegrityOnD1(db: D1Database): Promise<C
   }
   return { ok: true };
 }
+
+export interface ConfigRuntimeStateOnD1 {
+  currentConfigSeq: number; currentConfigVersion: string; previousConfigSeq?: number | null;
+  previousConfigVersion?: string | null; currentConfigIssuerId?: string | null;
+  currentConfigExpiresAtUtc?: string | null; currentConfigSignatureValid?: boolean;
+  appliedAtUtc?: string | null;
+}
+interface ConfigRuntimeStateRow {
+  current_config_seq: number; current_config_version: string; previous_config_seq: number | null;
+  previous_config_version: string | null; current_config_issuer_id: string | null;
+  current_config_expires_at_utc: string | null; current_config_signature_valid: number; applied_at_utc: string | null;
+}
+export async function getConfigRuntimeStateOnD1(db: D1Database): Promise<ConfigRuntimeStateOnD1> {
+  const row = await db.prepare(`SELECT current_config_seq, current_config_version, previous_config_seq,
+    previous_config_version, current_config_issuer_id, current_config_expires_at_utc,
+    current_config_signature_valid, applied_at_utc FROM config_runtime_state WHERE state_id = 'current' LIMIT 1`).first<ConfigRuntimeStateRow>();
+  return row ? {
+    currentConfigSeq: row.current_config_seq, currentConfigVersion: row.current_config_version,
+    previousConfigSeq: row.previous_config_seq, previousConfigVersion: row.previous_config_version,
+    currentConfigIssuerId: row.current_config_issuer_id, currentConfigExpiresAtUtc: row.current_config_expires_at_utc,
+    currentConfigSignatureValid: Boolean(row.current_config_signature_valid), appliedAtUtc: row.applied_at_utc
+  } : { currentConfigSeq: 0, currentConfigVersion: 'bootstrap' };
+}
+export interface ConfigEnvelopeOnD1 {
+  configVersion: string; configSeq: number; issuedAt: string; expiresAt: string;
+  issuerId: string; payload: unknown; signature: string; signatureAlgorithm: 'ed25519' | 'ecdsa-p256' | string;
+}
+export type ConfigApplyResultOnD1 = { applied: boolean; reason?: 'signature_invalid' | 'issuer_untrusted' | 'config_expired' | 'issued_at_in_future' | 'config_seq_not_monotonic' | 'algorithm_unsupported' | 'timestamp_invalid' };
+function derEcdsaToP1363(signature: Uint8Array): Uint8Array {
+  let offset = 0;
+  if (signature[offset++] !== 0x30) throw new Error('Invalid ECDSA signature');
+  const sequenceLength = signature[offset++] ?? 0;
+  if (sequenceLength & 0x80) offset += (sequenceLength & 0x7f);
+  const readInteger = (): Uint8Array => {
+    if (signature[offset++] !== 0x02) throw new Error('Invalid ECDSA integer');
+    let length = signature[offset++] ?? 0;
+    if (length & 0x80) {
+      const bytes = length & 0x7f; length = 0;
+      for (let index = 0; index < bytes; index++) length = (length << 8) | (signature[offset++] ?? 0);
+    }
+    let value = signature.slice(offset, offset + length); offset += length;
+    while (value.length > 32 && value[0] === 0) value = value.slice(1);
+    if (value.length > 32) throw new Error('ECDSA integer too large');
+    const padded = new Uint8Array(32); padded.set(value, 32 - value.length); return padded;
+  };
+  const r = readInteger(), s = readInteger();
+  const result = new Uint8Array(64); result.set(r, 0); result.set(s, 32); return result;
+}
+async function verifyConfigEnvelopeOnD1(envelope: ConfigEnvelopeOnD1, publicKeyPem: string): Promise<boolean> {
+  try {
+    if (!publicKeyPem.trim()) return false;
+    const canonical = JSON.stringify({
+      configVersion: envelope.configVersion, configSeq: envelope.configSeq, issuedAt: envelope.issuedAt,
+      expiresAt: envelope.expiresAt, issuerId: envelope.issuerId, payload: envelope.payload,
+      signatureAlgorithm: envelope.signatureAlgorithm
+    });
+    const signature = Uint8Array.from(atob(envelope.signature), character => character.charCodeAt(0));
+    if (envelope.signatureAlgorithm === 'ed25519') {
+      const key = await crypto.subtle.importKey('spki', asAuditArrayBuffer(decodePemBytes(publicKeyPem)),
+        { name: 'Ed25519' }, false, ['verify']);
+      return await crypto.subtle.verify({ name: 'Ed25519' }, key, asAuditArrayBuffer(signature),
+        asAuditArrayBuffer(new TextEncoder().encode(canonical)));
+    }
+    if (envelope.signatureAlgorithm === 'ecdsa-p256') {
+      const key = await crypto.subtle.importKey('spki', asAuditArrayBuffer(decodePemBytes(publicKeyPem)),
+        { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+      return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, key,
+        asAuditArrayBuffer(derEcdsaToP1363(signature)), asAuditArrayBuffer(new TextEncoder().encode(canonical)));
+    }
+    return false;
+  } catch { return false; }
+}
+export async function applySignedConfigOnD1(
+  db: D1Database, envelope: ConfigEnvelopeOnD1, actorId: string,
+  env: { CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string }
+): Promise<ConfigApplyResultOnD1> {
+  const state = await getConfigRuntimeStateOnD1(db);
+  const ledger = await readConfigLedgerOnD1(db);
+  const trustedIssuers = (env.CONTROL_PLANE_TRUSTED_ISSUERS ?? '').split(',').map(value => value.trim()).filter(Boolean);
+  const allowedIssuers = new Set(trustedIssuers.length ? trustedIssuers : ['control-plane']);
+  const skewRaw = Number(env.CONTROL_PLANE_CLOCK_SKEW_MS ?? 30000);
+  const skewMs = Number.isFinite(skewRaw) && skewRaw >= 0 ? skewRaw : 30000;
+  const issuedAtMs = Date.parse(envelope.issuedAt), expiresAtMs = Date.parse(envelope.expiresAt);
+  let reason: ConfigApplyResultOnD1['reason'];
+  if (!['ed25519', 'ecdsa-p256'].includes(envelope.signatureAlgorithm)) reason = 'algorithm_unsupported';
+  else if (!allowedIssuers.has(envelope.issuerId)) reason = 'issuer_untrusted';
+  else if (!Number.isFinite(issuedAtMs) || !Number.isFinite(expiresAtMs)) reason = 'timestamp_invalid';
+  else if (issuedAtMs > Date.now() + skewMs) reason = 'issued_at_in_future';
+  else if (expiresAtMs <= Date.now() - skewMs) reason = 'config_expired';
+  else if (!Number.isInteger(envelope.configSeq) || envelope.configSeq <= state.currentConfigSeq) reason = 'config_seq_not_monotonic';
+  else if (!await verifyConfigEnvelopeOnD1(envelope, env.CONTROL_PLANE_PUBLIC_KEY_PEM ?? '')) reason = 'signature_invalid';
+
+  const accepted = reason === undefined;
+  const appliedAtUtc = new Date().toISOString();
+  const previous = ledger.at(-1);
+  const unsigned: Omit<ConfigLedgerRecordOnD1, 'hash'> = {
+    configSeq: envelope.configSeq, configVersion: envelope.configVersion, appliedAtUtc,
+    issuerId: actorId, payload: envelope.payload, rolloutStatus: accepted ? 'promoting' : 'halted',
+    previousConfigSeq: state.currentConfigSeq,
+    ...(previous?.hash ? { previousHash: previous.hash } : {}),
+    diffFromPrevious: accepted ? 'accepted' : 'rejected:' + reason
+  };
+  if (!accepted) {
+    await appendConfigLedgerRecordOnD1(db, unsigned);
+    return { applied: false, reason };
+  }
+  const hash = await sha256HexOnD1(JSON.stringify(unsigned));
+  const record: ConfigLedgerRecordOnD1 = { ...unsigned, hash };
+  if (!db.batch) throw new Error('D1 batch support is required for atomic config apply');
+  const batchResults = await db.batch([
+    db.prepare(`INSERT INTO config_ledger (ledger_id, config_seq, record_json, hash, applied_at_utc)
+      VALUES (?, ?, ?, ?, ?)`).bind(crypto.randomUUID(), record.configSeq, JSON.stringify(record), record.hash, record.appliedAtUtc),
+    db.prepare(`INSERT INTO config_runtime_state (state_id, current_config_seq, current_config_version,
+      previous_config_seq, previous_config_version, current_config_issuer_id, current_config_expires_at_utc,
+      current_config_signature_valid, applied_at_utc)
+      VALUES ('current', ?, ?, ?, ?, ?, ?, 1, ?)
+      ON CONFLICT(state_id) DO UPDATE SET current_config_seq = excluded.current_config_seq,
+        current_config_version = excluded.current_config_version, previous_config_seq = excluded.previous_config_seq,
+        previous_config_version = excluded.previous_config_version, current_config_issuer_id = excluded.current_config_issuer_id,
+        current_config_expires_at_utc = excluded.current_config_expires_at_utc,
+        current_config_signature_valid = 1, applied_at_utc = excluded.applied_at_utc`).bind(
+          envelope.configSeq, envelope.configVersion, state.currentConfigSeq, state.currentConfigVersion,
+          envelope.issuerId, envelope.expiresAt, appliedAtUtc)
+  ]);
+  if (batchResults.some(result => !result.success)) throw new Error('Configuration apply transaction failed');
+  return { applied: true };
+}
