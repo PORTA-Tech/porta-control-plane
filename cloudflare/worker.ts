@@ -14,6 +14,7 @@ import { hasTrustworthySummaryActivity, recordMachineInstalledOnD1, recordActive
 import { runAppCategoryCategorizationOnD1 } from './src/appCategoryWorker.js';
 import { buildNarrativeLineOnD1, isNarrativeKind } from './src/narrative.js';
 import { handleWeeklyDigest } from './src/weeklyDigest.js';
+import { handleDailyDigest } from './src/dailyDigest.js';
 
 interface Env {
   DB: D1Database;
@@ -65,6 +66,8 @@ export default {
     const method = request.method.toUpperCase();
     const weeklyDigestResponse = await handleWeeklyDigest(request, env);
     if (weeklyDigestResponse) return weeklyDigestResponse;
+    const dailyDigestResponse = await handleDailyDigest(request, env);
+    if (dailyDigestResponse) return dailyDigestResponse;
 
     if (url.pathname.startsWith('/api/auth/')) {
       try {
