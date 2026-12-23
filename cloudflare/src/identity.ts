@@ -1,4 +1,7 @@
 import type { AccountProfile, DeviceProfile } from '@porta/api-contracts';
+import { listDailyStatsForAccountOnD1 } from './dailyStats.js';
+import { listUptimeSamplesOnD1 } from './machineUptime.js';
+import { listJoinedMachineActionEventsForMachineOnD1, listRecentJoinedMachineActionEventsOnD1 } from './fleetReadModels.js';
 import { findAuthUserRecordByUserId, updateAuthUserRecord } from './authUsers.js';
 import { listSecurityRolesOnD1, readPermissionsForRoleOnD1, readSecurityPermissionsMatrixOnD1 } from './securityPermissions.js';
 import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountIdentity, listMembershipsForAccount, listMembershipsForOrganization, getOrganization, listConsentRecordsForAccount } from './identityStores.js';
@@ -150,6 +153,41 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
     }
     return json(await listJoinedMachineSummariesOnD1(db));
+  }
+  const machineActionsMatch = /^\/v1\/machines\/([^/]+)\/actions$/.exec(url.pathname);
+  if (machineActionsMatch && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    const machineId = decodeURIComponent(machineActionsMatch[1] ?? '').trim();
+    if (!machineId) return json({ error: 'machineId is required' }, 400);
+    const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
+    return json(await listJoinedMachineActionEventsForMachineOnD1(db, machineId, Number.isFinite(parsedLimit) ? parsedLimit : 100));
+  }
+  if (url.pathname === '/v1/actions/recent' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    const parsedLimit = Number.parseInt(url.searchParams.get('limit') ?? '100', 10);
+    return json(await listRecentJoinedMachineActionEventsOnD1(db, Number.isFinite(parsedLimit) ? parsedLimit : 100));
+  }
+  const machineUptimeMatch = /^\/v1\/machines\/([^/]+)\/uptime$/.exec(url.pathname);
+  if (machineUptimeMatch && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    const machineId = decodeURIComponent(machineUptimeMatch[1] ?? '').trim();
+    if (!machineId) return json({ error: 'machineId is required' }, 400);
+    const parsedDays = Number.parseInt(url.searchParams.get('days') ?? '7', 10);
+    const days = Number.isFinite(parsedDays) && parsedDays > 0 ? Math.min(parsedDays, 30) : 7;
+    return json(await listUptimeSamplesOnD1(db, machineId, new Date(Date.now() - days * 86400000).toISOString()));
+  }
+  const machineDailyStatsMatch = /^\/v1\/machines\/([^/]+)\/daily-stats$/.exec(url.pathname);
+  if (machineDailyStatsMatch && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    const machineId = decodeURIComponent(machineDailyStatsMatch[1] ?? '').trim();
+    if (!machineId) return json({ error: 'machineId is required' }, 400);
+    const summary = await getJoinedMachineSummaryOnD1(db, machineId);
+    if (!summary) return json({ error: 'machine not found' }, 404);
+    const parsedDays = Number.parseInt(url.searchParams.get('days') ?? '14', 10);
+    const days = Number.isFinite(parsedDays) && parsedDays > 0 ? Math.min(parsedDays, 90) : 14;
+    const accountId = typeof summary.accountId === 'string' ? summary.accountId : null;
+    if (!accountId) return json([]);
+    return json(await listDailyStatsForAccountOnD1(db, accountId, days));
   }
   const machineMatch = /^\/v1\/machines\/([^/]+)$/.exec(url.pathname);
   if (machineMatch && method === 'GET') {
