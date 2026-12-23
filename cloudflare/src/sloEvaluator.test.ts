@@ -45,7 +45,7 @@ function makeDb(initialRolloutState: string | null = null) {
           } else if (sql.includes('INSERT INTO slo_gate_state')) {
             gates.set(String(values[0]),{tripped:Number(values[1]),healthy_since_ms:values[2]===null?null:Number(values[2])});
           } else if (sql.includes('INSERT INTO rollout_transitions')) {
-            transitions.push({from:String(values[1]),to:String(values[2])});
+            if (sql.includes("'ROLLED_BACK','COOLDOWN'")) transitions.push({from:'ROLLED_BACK',to:'COOLDOWN'}); else transitions.push({from:String(values[1]),to:String(values[2])});
           } else if (sql.includes('INSERT INTO rollout_runtime_state')) {
             rolloutState=String(values[0]);cooldown=null;
           } else if (sql.includes("UPDATE rollout_runtime_state SET rollout_state='COOLDOWN'")) {
