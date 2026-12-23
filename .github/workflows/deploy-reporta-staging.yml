@@ -1,6 +1,11 @@
 name: Deploy Reporta staging to Cloudflare
 
 on:
+  push:
+    branches: [cloudflare-migration]
+    paths:
+      - "cloudflare/**"
+      - ".github/workflows/deploy-reporta-staging.yml"
   workflow_dispatch:
     inputs:
       confirm_staging:
