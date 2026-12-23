@@ -15,6 +15,7 @@ export interface D1PreparedStatement {
 
 export interface D1Database {
   prepare(query: string): D1PreparedStatement;
+  batch?<T = unknown>(statements: D1PreparedStatement[]): Promise<Array<{ success: boolean; meta?: { changes?: number }; results?: T[] }>>;
 }
 
 export interface SentReportRecord {
