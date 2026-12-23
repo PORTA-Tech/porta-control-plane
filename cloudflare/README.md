@@ -254,3 +254,12 @@ Before staging operator and config-signature tests, configure these Worker bindi
 - `CONTROL_PLANE_CLOCK_SKEW_MS`: permitted clock skew; defaults to `30000`.
 
 The private signing key must never be placed in source control or chat. These endpoints are still a partial port: decision-trace writes, the full SLO/cohort/experiment/policy/system-health controller set, and the complete hash-chain import/reconciliation workflow are not yet implemented. Configure `PORTA_OPERATOR_KEY` as a Cloudflare secret to enable the operator header-key mode in staging. A successful CI run does not prove the signature algorithms against the production keys or establish runtime CPU/performance behaviour.
+
+
+### Policy execution engine (initial D1 port)
+
+The Worker now exposes `POST /v1/policy/evaluate` and `GET /v1/policy/state/:environment/:service`. The D1 implementation carries over the three configured production policies, priority ordering, metric matching, condition operators, kill switch, cooldowns, per-policy hourly trigger caps, global hourly intervention cap, scale-per-10-minute cap, traffic-shift-per-hour cap, service version increments, five-minute command expiry, and the existing Ed25519 command-signing input format and key ID. Runtime state, signed command payloads, decision traces, and audit metrics are persisted in D1. Commands and decision traces fail closed when the signing private key is not configured.
+
+Configure `CONTROL_PLANE_SIGNING_PRIVATE_KEY_PEM` as a Cloudflare secret using the existing trusted control-plane signing key; never commit it or paste it into chat. Configure `PORTA_OPERATOR_KEY` separately as a Worker secret. The current policy Worker endpoints use the existing operator header-key mode and role allowlist; bearer-session policy auth and the full centralized middleware parity still need to be wired through these handlers.
+
+This is an initial port, not a production cutover approval. The policy engine still needs multi-request concurrency/atomicity hardening, populated D1 parity tests against the source engine, verification of the deployed Worker's Ed25519 Web Crypto support and CPU behavior, and staging end-to-end checks before it can be considered production-ready.
