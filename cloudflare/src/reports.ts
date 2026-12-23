@@ -1,7 +1,7 @@
 import { buildReportPage, type ReportPage, type ReportTask, type ReportTaskStatus } from '../../src/core/reportPageBuilder.js';
 import { buildCarrierEmail } from '../../src/core/reportCarrierEmail.js';
 import { getAccount } from './identityStores.js';
-import { allowDeviceAccountAccess, requireDeviceAuth, type DeviceIdentity } from './deviceAuth.js';
+import { allowDeviceAccountAccess, requireDeviceAuth } from './deviceAuth.js';
 import { claimReportForSend, deleteSentReport, markReportOutcome, type D1Database } from './sentReports.js';
 
 const FROM_ADDRESS='reports@useporta.com';
@@ -38,7 +38,7 @@ async function sendResend(env:Env,input:{to:string;subject:string;html:string;fr
  }catch{return false;}
 }
 function json(body:unknown,statusCode=200):Response{return new Response(JSON.stringify(body),{status:statusCode,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}});}
-export async function handleReports(request:Request,env:Env,identity:DeviceIdentity):Promise<Response|null>{
+export async function handleReports(request:Request,env:Env):Promise<Response|null>{
  const u=new URL(request.url),method=request.method.toUpperCase(),p=u.pathname;
  if(!p.startsWith('/api/reports/'))return null;
  const auth=await requireDeviceAuth(env.DB,request,env);
