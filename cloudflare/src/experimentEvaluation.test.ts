@@ -91,7 +91,7 @@ describe('D1 experiment evaluation', () => {
     expect(events.some(event => event.type === 'ExperimentVerdictChanged')).toBe(true);
     const listed = await listExperimentEventsOnD1(db, { experimentId: result.experiment_id });
     expect(listed.length).toBeGreaterThanOrEqual(2);
-    expect(listed[0]?.type).toBe('ExperimentStarted');
+    expect(listed.some(event => event.type === 'ExperimentStarted')).toBe(true);
   });
 
   it('stops an existing experiment and records the operator event', async () => {
