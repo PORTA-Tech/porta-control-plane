@@ -10,14 +10,14 @@ describe('D1 app category labels',()=>{
  it('queues unique tokens and reports only newly inserted rows',async()=>{
   let changes=0;
   const stmt:D1PreparedStatement={bind:vi.fn(()=>stmt),run:vi.fn(async()=>({success:true,meta:{changes:++changes===1?1:0}})),
-   first:vi.fn(async()=>null),all:vi.fn(async <T=unknown>()=>({success:true,results:[] as T[]}))};
+   first:vi.fn(async()=>null),all: async <T=unknown>()=>({success:true,results:[] as T[]})};
   const db:D1Database={prepare:vi.fn(()=>stmt)};
   expect(await queueUnknownCategories(db,['Linear','linear','Notion','https://bad/path'])).toEqual(['linear']);
  });
  it('returns known non-pending mappings and preserves operator overrides',async()=>{
   const calls:string[]=[];
   const stmt:D1PreparedStatement={bind:vi.fn(()=>stmt),run:vi.fn(async()=>({success:true})),
-   first:vi.fn(async()=>null),all:vi.fn(async <T=unknown>()=>({success:true,results:[{token:'linear',category:'Development'}] as T[]}))};
+   first:vi.fn(async()=>null),all: async <T=unknown>()=>({success:true,results:[{token:'linear',category:'Development'}] as T[]})};
   const db:D1Database={prepare:vi.fn((sql:string)=>{calls.push(sql);return stmt;})};
   await expect(getKnownCategories(db,['linear'])).resolves.toEqual({linear:'Development'});
   await upsertResolvedCategories(db,[{token:'linear',category:'Productivity',source:'llm'}]);
