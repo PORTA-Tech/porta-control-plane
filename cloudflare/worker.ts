@@ -20,6 +20,7 @@ import { findAuthSessionRecordByToken } from './src/authSessions.js';
 import { findAuthUserRecordByUserId } from './src/authUsers.js';
 import { getAccount } from './src/identityStores.js';
 import { resolveAssignedRoleForUserOnD1 } from './src/rbacStore.js';
+import { evaluateSLOGatesOnD1, type SLOMetricsOnD1 } from './src/sloEvaluator.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
@@ -43,6 +44,16 @@ interface Env {
   CONTROL_PLANE_TRUSTED_ISSUERS?: string;
   CONTROL_PLANE_CLOCK_SKEW_MS?: string;
   NODE_STALE_HEARTBEAT_SECONDS?: string;
+  SLO_TRIGGER_ERROR_RATE_PCT?: string;
+  SLO_TRIGGER_P99_LATENCY_MS?: string;
+  SLO_TRIGGER_DEGRADATION_RATE_PCT?: string;
+  SLO_TRIGGER_HEARTBEAT_GAP_INTERVALS?: string;
+  SLO_RECOVERY_ERROR_RATE_PCT?: string;
+  SLO_RECOVERY_P99_LATENCY_MS?: string;
+  SLO_RECOVERY_DEGRADATION_RATE_PCT?: string;
+  SLO_RECOVERY_HEARTBEAT_GAP_INTERVALS?: string;
+  SLO_ROLLING_WINDOW_MS?: string;
+  SLO_RECOVERY_HOLD_MS?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
@@ -61,26 +72,26 @@ function response(body: BodyInit | null, status: number, headers: HeadersInit = 
   return new Response(body, { status, headers: result });
 }
 
-async function authorizeOperator(request: Request, env: Env, allowedRoles: string[]): Promise<boolean> {
+async function authorizeOperator(request: Request, env: Env, allowedRoles: string[]): Promise<string | null> {
   const authorization = request.headers.get('authorization') ?? '';
   const bearer = /^Bearer\s+(.+)$/i.exec(authorization)?.[1]?.trim();
   if (bearer) {
     const session = await findAuthSessionRecordByToken(env.DB, bearer);
     if (!session || session.session_type !== 'access' || session.revoked_at_utc ||
-        !Number.isFinite(Date.parse(session.expires_at_utc)) || Date.parse(session.expires_at_utc) <= Date.now()) return false;
+        !Number.isFinite(Date.parse(session.expires_at_utc)) || Date.parse(session.expires_at_utc) <= Date.now()) return null;
     const [user, account] = await Promise.all([
       findAuthUserRecordByUserId(env.DB, session.user_id),
       getAccount(env.DB, session.account_id)
     ]);
-    if (!user || user.status !== 'active' || !account || account.status !== 'active') return false;
+    if (!user || user.status !== 'active' || !account || account.status !== 'active') return null;
     const role = await resolveAssignedRoleForUserOnD1(env.DB, session.user_id, user.role);
-    return allowedRoles.includes(role);
+    return allowedRoles.includes(role) ? session.user_id : null;
   }
   const configuredKey = env.PORTA_OPERATOR_KEY ?? '';
   const suppliedKey = request.headers.get('x-operator-key') ?? '';
   const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
   const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
-  return !!configuredKey && suppliedKey === configuredKey && !!operatorId && allowedRoles.includes(role);
+  return !!configuredKey && suppliedKey === configuredKey && !!operatorId && allowedRoles.includes(role) ? operatorId : null;
 }
 
 function notFound(): Response {
@@ -448,10 +459,38 @@ export default {
       }
     }
 
+    if (url.pathname === '/v1/slo/evaluate' && method === 'POST') {
+      let operatorId: string | null = null;
+      try { operatorId = await authorizeOperator(request, env, ['operator']); } catch { operatorId = null; }
+      if (!operatorId) return response(JSON.stringify({ error_code: 'RBAC_DENIED', message: 'Operator authentication and SLO permission are required.' }), 403, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      let raw: unknown;
+      try { raw = await request.json(); } catch { raw = null; }
+      const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+      const metrics = body as Record<string, unknown>;
+      const valid = typeof metrics.cohortId === 'string' && metrics.cohortId.trim().length > 0 &&
+        typeof metrics.windowStartUtc === 'string' && Number.isFinite(Date.parse(metrics.windowStartUtc)) &&
+        typeof metrics.windowEndUtc === 'string' && Number.isFinite(Date.parse(metrics.windowEndUtc)) &&
+        ['errorRatePct','p99LatencyMs','degradationRatePct','heartbeatGapIntervals'].every(key =>
+          typeof metrics[key] === 'number' && Number.isFinite(metrics[key]));
+      if (!valid) return response(JSON.stringify({ error: 'invalid_request' }), 400, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      try {
+        const result = await evaluateSLOGatesOnD1(env.DB, metrics as unknown as SLOMetricsOnD1, operatorId, env as unknown as Record<string, unknown>);
+        return response(JSON.stringify(result), 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      } catch {
+        return response(JSON.stringify({ error: 'SLO evaluation unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
     if (url.pathname === '/v1/policy/evaluate' && method === 'POST') {
-      let authorized = false;
-      try { authorized = await authorizeOperator(request, env, ['operator', 'admin']); } catch { authorized = false; }
-      if (!authorized) {
+      let operatorId: string | null = null;
+      try { operatorId = await authorizeOperator(request, env, ['operator', 'admin']); } catch { operatorId = null; }
+      if (!operatorId) {
         return response(JSON.stringify({ error_code: 'RBAC_DENIED', message: 'Operator authentication and policy permission are required.' }), 403, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
@@ -499,9 +538,9 @@ export default {
     const policyStateParts = url.pathname.split('/');
     const policyStateMatch = policyStateParts.length === 6 && policyStateParts[1] === 'v1' && policyStateParts[2] === 'policy' && policyStateParts[3] === 'state' ? policyStateParts : null;
     if (policyStateMatch && method === 'GET' && /^[a-z0-9._-]+$/i.test(policyStateMatch[4] ?? '') && /^[a-z0-9._-]+$/i.test(policyStateMatch[5] ?? '')) {
-      let authorized = false;
-      try { authorized = await authorizeOperator(request, env, ['operator', 'admin', 'auditor']); } catch { authorized = false; }
-      if (!authorized) {
+      let operatorId: string | null = null;
+      try { operatorId = await authorizeOperator(request, env, ['operator', 'admin', 'auditor']); } catch { operatorId = null; }
+      if (!operatorId) {
         return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
