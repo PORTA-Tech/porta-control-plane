@@ -1,0 +1,40 @@
+name: Cloudflare migration checks
+
+on:
+  push:
+    branches: [cloudflare-migration]
+    paths:
+      - "cloudflare/**"
+      - "src/store/authUserStore.ts"
+      - "src/store/fleetPersistence.ts"
+      - "package.json"
+      - "tsconfig.json"
+      - ".github/workflows/cloudflare-migration-check.yml"
+  pull_request:
+    paths:
+      - "cloudflare/**"
+      - "src/store/authUserStore.ts"
+      - "src/store/fleetPersistence.ts"
+      - "package.json"
+      - "tsconfig.json"
+      - ".github/workflows/cloudflare-migration-check.yml"
+
+jobs:
+  migration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm install --include=dev --package-lock=false
+      - run: npx vitest run cloudflare/src --pool=threads --poolOptions.threads.singleThread
+      - run: npx tsc -p cloudflare/tsconfig.json --noEmit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: node --check cloudflare/scripts/export-postgres.mjs && node --check cloudflare/scripts/import-d1.mjs && node --check cloudflare/scripts/verify-export.mjs && node --check cloudflare/scripts/test-migration-tools.mjs && node --check cloudflare/scripts/staging-smoke.mjs
+      - run: node cloudflare/scripts/test-migration-tools.mjs
+      - run: python cloudflare/scripts/validate-migration.py
+      - run: python -c "import json; json.load(open('cloudflare/wrangler.jsonc', encoding='utf-8'))"
