@@ -1,11 +1,17 @@
 import { randomBytes, scrypt as nodeScrypt, timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
 
 const PASSWORD_ALGORITHM = 'scrypt-v1';
 const SALT_BYTES = 16;
 const KEY_BYTES = 64;
 const SCRYPT_OPTIONS = { N: 16_384, r: 8, p: 1 };
-const scryptAsync = promisify(nodeScrypt);
+function deriveScryptKey(password: string, salt: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    nodeScrypt(password, salt, KEY_BYTES, SCRYPT_OPTIONS, (error, derived) => {
+      if (error) reject(error);
+      else resolve(derived);
+    });
+  });
+}
 
 /**
  * Compatible with the existing Node scrypt-v1 representation:
@@ -17,7 +23,7 @@ const scryptAsync = promisify(nodeScrypt);
 export async function hashPasswordScryptV1(password: string): Promise<string> {
   if (!password) throw new Error('Password must not be empty.');
   const salt = randomBytes(SALT_BYTES);
-  const derived = await scryptAsync(password, salt, KEY_BYTES, SCRYPT_OPTIONS) as Buffer;
+  const derived = await deriveScryptKey(password, salt);
   return `${salt.toString('hex')}:${derived.toString('hex')}`;
 }
 
