@@ -221,3 +221,35 @@ export async function appendUptimeSampleOnD1(db:D1Database,report:MachineSummary
     report.userSessionConnected?1:0,report.activityDetected?1:0).run();
  }catch{/* uptime is best-effort and must not reject machine inventory ingestion */}
 }
+
+export async function reconcileActionEventDeviceOnD1(db:D1Database,input:{
+ deviceId:unknown;machineName:unknown;reportedAtUtc:unknown;accountId?:unknown;orgId?:unknown;
+}):Promise<DeviceProfile|null>{
+ const id=typeof input.deviceId==='string'?input.deviceId.trim():'';
+ if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))return null;
+ const existing=await getDeviceProfile(db,id);
+ const parsed=typeof input.reportedAtUtc==='string'?Date.parse(input.reportedAtUtc):NaN;
+ const stamp=Number.isFinite(parsed)?new Date(parsed).toISOString():new Date().toISOString();
+ const machineName=typeof input.machineName==='string'&&input.machineName.trim()?input.machineName.trim():existing?.machineName??id;
+ if(existing){
+  const updated:DeviceProfile={...existing,machineName,
+   deviceDisplayName:existing.deviceDisplayName===existing.machineName?machineName:existing.deviceDisplayName,
+   lastSeenAt:Date.parse(existing.lastSeenAt)>=Date.parse(stamp)?existing.lastSeenAt:stamp,updatedAt:new Date().toISOString()};
+  await upsertDeviceProfile(db,updated);return updated;
+ }
+ const accountId=typeof input.accountId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.accountId)?input.accountId:null;
+ const orgId=typeof input.orgId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.orgId)?input.orgId:null;
+ let canLink=false;
+ if(accountId&&orgId){
+  const [account,org,memberships]=await Promise.all([getAccount(db,accountId),getOrganization(db,orgId),listMembershipsForAccount(db,accountId)]);
+  canLink=!!account&&!!org&&memberships.some(m=>m.orgId===orgId&&m.status==='active');
+ }
+ const profile:DeviceProfile={deviceId:id,orgId:canLink?orgId:null,machineName,deviceDisplayName:machineName,
+  platform:'unknown',agentVersion:'unknown',status:canLink?'active':'unlinked',firstSeenAt:stamp,lastSeenAt:stamp,
+  currentAccountId:canLink?accountId:null,revokedAt:null,createdAt:stamp,updatedAt:stamp};
+ await upsertDeviceProfile(db,profile);
+ if(canLink&&accountId&&orgId)await appendGrowthEventOnD1(db,{eventKey:`device_linked:${id}:${accountId}:${orgId}:${stamp}`,
+  eventType:'device_linked',accountId,userId:null,deviceId:id,orgId,occurredAtUtc:stamp,source:'telemetry_backfill',
+  metadata:{machineName:profile.machineName,platform:profile.platform}});
+ return profile;
+}
