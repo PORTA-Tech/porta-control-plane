@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
   listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(), incrementAuditMetricOnD1: vi.fn(),
   readConfigLedgerOnD1: vi.fn(), applySignedConfigOnD1: vi.fn(), getConfigRuntimeStateOnD1: vi.fn(),
+  getRolloutRuntimeStateOnD1: vi.fn(), listRolloutTransitionsOnD1: vi.fn(), transitionRolloutStateOnD1: vi.fn(), clearExpiredRolloutCooldownOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -71,6 +72,10 @@ vi.mock('./operatorAuditStore.js', () => ({
   readConfigLedgerOnD1: mocks.readConfigLedgerOnD1,
   applySignedConfigOnD1: mocks.applySignedConfigOnD1,
   getConfigRuntimeStateOnD1: mocks.getConfigRuntimeStateOnD1,
+  getRolloutRuntimeStateOnD1: mocks.getRolloutRuntimeStateOnD1,
+  listRolloutTransitionsOnD1: mocks.listRolloutTransitionsOnD1,
+  transitionRolloutStateOnD1: mocks.transitionRolloutStateOnD1,
+  clearExpiredRolloutCooldownOnD1: mocks.clearExpiredRolloutCooldownOnD1,
   incrementAuditMetricOnD1: mocks.incrementAuditMetricOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
@@ -125,6 +130,10 @@ describe('D1 identity self-service routes', () => {
     mocks.readConfigLedgerOnD1.mockResolvedValue([{ configSeq: 1, hash: 'hash-1' }]);
     mocks.getConfigRuntimeStateOnD1.mockResolvedValue({ currentConfigSeq: 1, currentConfigVersion: '1.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z' });
     mocks.applySignedConfigOnD1.mockResolvedValue({ applied: true });
+    mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'IDLE', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
+    mocks.listRolloutTransitionsOnD1.mockResolvedValue([]);
+    mocks.transitionRolloutStateOnD1.mockResolvedValue({ ok: true, state: { state: 'PROMOTING' }, transition: { changed: true, idempotent: false, from: 'IDLE', to: 'PROMOTING', atUtc: '2026-12-23T08:00:00.000Z', reason: 'operator_promote' } });
+    mocks.clearExpiredRolloutCooldownOnD1.mockResolvedValue(undefined);
     mocks.incrementAuditMetricOnD1.mockResolvedValue(undefined);
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
@@ -146,6 +155,28 @@ describe('D1 identity self-service routes', () => {
     mocks.getDeviceProfile.mockResolvedValue(null);
     mocks.upsertDeviceProfile.mockResolvedValue(undefined);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('reads D1 rollout state and permits operator promotion', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const state = await handleIdentity(request('/v1/rollout/state'), db);
+    expect(state?.status).toBe(200);
+    await expect(state?.json()).resolves.toMatchObject({ state: 'IDLE', activeConfigSeq: 1 });
+    const promoted = await handleIdentity(request('/v1/rollout/promote', 'POST'), db);
+    expect(promoted?.status).toBe(202);
+    expect(mocks.transitionRolloutStateOnD1).toHaveBeenCalledWith(db, 'PROMOTING', user.user_id, 'operator_promote');
+  });
+
+  it('requires admin plus recent re-authentication for rollout rollback', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const denied = await handleIdentity(request('/v1/rollout/rollback', 'POST'), db);
+    expect(denied?.status).toBe(403);
+    expect(mocks.transitionRolloutStateOnD1).not.toHaveBeenCalled();
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    mocks.findAuthSessionRecordByToken.mockResolvedValue({ reauth_expires_at_utc: '2000-01-01T00:00:00.000Z' });
+    const reauthDenied = await handleIdentity(request('/v1/rollout/rollback', 'POST'), db);
+    expect(reauthDenied?.status).toBe(403);
+    await expect(reauthDenied?.json()).resolves.toMatchObject({ error_code: 'REAUTH_REQUIRED' });
   });
 
   it('submits signed config only for recently re-authenticated operators', async () => {
