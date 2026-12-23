@@ -1,0 +1,49 @@
+# Cloudflare migration inventory
+
+This branch is a staging area. The production `main` branch and the existing Render deployment are not changed by this work.
+
+## Current control-plane scope
+
+The existing service is an Express/Node application with 25 mounted route/controller groups, PostgreSQL persistence, file-backed runtime/audit state, and two recurring background workers.
+
+The current PostgreSQL schema defines 20 tables and 39 indexes in `src/store/fleetPersistence.ts`. The tables cover accounts, organizations, memberships, devices and device credentials, consent, machine summaries/actions, authentication users/sessions, growth events, activity days, digest logs/statistics, user history, message rotation, uptime samples, app-category labels, and sent reports.
+
+## Cloudflare target
+
+- **Workers**: HTTP API runtime; retain the existing route contracts.
+- **D1**: relational persistence, replacing PostgreSQL and the current file-backed stores.
+- **Cron Triggers**: replace the in-process `setInterval` digest/category workers.
+- **Secrets / environment bindings**: replace `process.env` and local PEM-file configuration.
+- **R2**: only if a future object/file workload needs blob storage; frozen report HTML can remain in D1 initially.
+- **Resend / Anthropic**: call their HTTP APIs from the Worker runtime, preserving existing send and summarization boundaries.
+
+## Migration constraints
+
+1. Keep report IDs, page tokens, frozen HTML, and send state intact. The report token is the access control for public report pages.
+2. Preserve the report claim-before-send idempotency guarantee. A duplicate report ID must never cause a second email.
+3. Preserve deletion semantics for sent reports, including recipient data.
+4. Preserve auth/session/device credential hashes and revocation history.
+5. Preserve audit integrity and durable outbox behavior; do not silently replace these with ephemeral Worker memory.
+6. Preserve all fleet, policy, growth, digest, and Operations Console endpoints—not only report routes.
+7. Do not delete, truncate, or overwrite Render data. Export, verify, import, and test before any DNS or production cutover.
+8. D1 uses SQLite, not PostgreSQL. SQL placeholders, transaction boundaries, JSON handling, date/time handling, uniqueness, and conflict behavior must be ported and tested explicitly.
+
+## Known runtime incompatibilities
+
+- `express` / Node server startup and `app.listen` do not directly constitute a Workers entry point.
+- `pg.Pool` and PostgreSQL-specific SQL must be replaced with D1 bindings and SQLite-compatible queries.
+- `node:fs` stores and filesystem-based configuration/identity must move to durable D1/R2 storage or Worker bindings/secrets.
+- The two in-process recurring workers must become scheduled/background Worker jobs with idempotent execution.
+- Node-specific build metadata and crypto/filesystem usage require Worker-runtime review.
+
+## Work sequence
+
+1. Complete route, store, SQL, filesystem, and test inventory.
+2. Create and validate the D1 schema/migrations.
+3. Introduce a Worker entry point and D1 data-access layer behind tested interfaces.
+4. Port stores and file-backed state with behavioral tests.
+5. Port routes and scheduled jobs.
+6. Export and import a verified production snapshot.
+7. Run end-to-end tests against staging, then cut over only after explicit approval.
+
+This inventory is not a claim that the application has already been ported or deployed to Cloudflare.
