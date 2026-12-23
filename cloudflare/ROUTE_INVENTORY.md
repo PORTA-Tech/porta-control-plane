@@ -94,3 +94,8 @@ The listed implemented endpoints are staging code only. Passing tests do not est
 ## Release gate
 
 A Worker build or a passing health route is not production readiness. Do not switch DNS, desktop app API URLs, or Render traffic until route parity, auth tests, report idempotency, email delivery, permanent-link behavior, scheduled-job deduplication, and a verified data import have passed. Keep Render and its database intact until then.
+
+
+### Weekly digest delivery
+- `POST /api/agent/weekly-digest` is now ported with device-auth enforcement, account ownership checks, strict date validation, the production weekly email template, Resend delivery, a dedicated weekly log, and an atomic account/week send claim.
+- Daily digest delivery and server-side fallback remain outstanding.
