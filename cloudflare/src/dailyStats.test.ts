@@ -19,7 +19,7 @@ describe('daily statistics D1 port',()=>{
     expect(await upsertDailyStatsOnD1(dbMock(),'account-1',{dateLocal:'yesterday'})).toBe(false);
   });
   it('reads daily stats with normalized JSON columns and bounded date history',async()=>{
-    const all=vi.fn(async()=>({success:true,results:[{
+    const all=vi.fn(async <T=unknown>()=>({success:true,results:[{
       account_id:'account-1',date_local:'2026-12-22',day_of_week:2,tracked_seconds:3600,focus_seconds:1800,
       focus_pct:50,focus_score:80,longest_streak_seconds:600,distraction_seconds:300,distraction_count:2,
       avg_distraction_duration_seconds:150,context_switch_count:3,overload_events:1,breaks_taken:1,
@@ -27,7 +27,7 @@ describe('daily statistics D1 port',()=>{
       first_focus_utc:null,peak_pressure_utc:null,most_distracted_hour:14,top_apps:'[{"label":"browser","seconds":120,"category":2}]',
       goal:'Ship',midday_answer:'yes',labels_today:2,labels_this_week:4,labels_by_target:'[{"target":"task","count":2,"net":1}]',
       prompts_shown_today:3,prompts_answered_today:2,prompts_shown_week:5,prompts_answered_week:4
-    }]}));
+    }] as T[]}));
     const statement:D1PreparedStatement={bind:vi.fn(()=>statement),run:vi.fn(async()=>({success:true})),
       first:vi.fn(async()=>null),all};
     const db:D1Database={prepare:vi.fn(()=>statement)};
