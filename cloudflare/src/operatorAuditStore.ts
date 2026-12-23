@@ -237,3 +237,46 @@ export async function updateSensitivePolicyOnD1(
       ).run();
   return readSensitivePolicyOnD1(db);
 }
+
+export interface AuditAlertOnD1 {
+  alert_id: string;
+  alert_type: 'high_stress_probability' | 'overload_probability' | 'intervention_failure' | 'policy_version_mismatch' | 'signature_verification_failure' | 'latency_breach';
+  severity: 'warning' | 'critical'; status: 'active' | 'resolved';
+  first_seen_at: string; last_seen_at: string; target_service: string;
+  correlation_id: string; threshold: string; reason: string;
+}
+interface AuditAlertRow extends AuditAlertOnD1 { history_id: string; created_at_utc: string; }
+function mapAlert(row: AuditAlertRow): AuditAlertOnD1 {
+  return { alert_id: row.alert_id, alert_type: row.alert_type, severity: row.severity, status: row.status,
+    first_seen_at: row.first_seen_at, last_seen_at: row.last_seen_at, target_service: row.target_service,
+    correlation_id: row.correlation_id, threshold: row.threshold, reason: row.reason };
+}
+export async function readAuditAlertHistoryOnD1(db: D1Database, limit = 500): Promise<AuditAlertOnD1[]> {
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 500;
+  const result = await db.prepare(`SELECT history_id, alert_id, alert_type, severity, status, first_seen_at,
+    last_seen_at, target_service, correlation_id, threshold, reason, created_at_utc
+    FROM audit_alert_history ORDER BY created_at_utc DESC LIMIT ?`).bind(safeLimit).all<AuditAlertRow>();
+  return (result.results ?? []).map(mapAlert).reverse();
+}
+export async function readActiveAuditAlertsOnD1(db: D1Database, limit = 200): Promise<AuditAlertOnD1[]> {
+  const history = await readAuditAlertHistoryOnD1(db, 5000);
+  const latestById = new Map<string, AuditAlertOnD1>();
+  for (const alert of history) latestById.set(alert.alert_id, alert);
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(5000, Math.trunc(limit))) : 200;
+  return [...latestById.values()].filter(alert => alert.status === 'active')
+    .sort((a, b) => Date.parse(b.last_seen_at) - Date.parse(a.last_seen_at)).slice(0, safeLimit);
+}
+export async function resolveAuditAlertOnD1(db: D1Database, alertId: string): Promise<AuditAlertOnD1 | null> {
+  const active = (await readActiveAuditAlertsOnD1(db, 5000)).find(alert => alert.alert_id === alertId);
+  if (!active) return null;
+  const resolved: AuditAlertOnD1 = { ...active, status: 'resolved', last_seen_at: new Date().toISOString() };
+  await db.prepare(`INSERT INTO audit_alert_history
+    (history_id, alert_id, alert_type, severity, status, first_seen_at, last_seen_at,
+      target_service, correlation_id, threshold, reason, created_at_utc)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(
+      crypto.randomUUID(), resolved.alert_id, resolved.alert_type, resolved.severity, resolved.status,
+      resolved.first_seen_at, resolved.last_seen_at, resolved.target_service, resolved.correlation_id,
+      resolved.threshold, resolved.reason, new Date().toISOString()
+    ).run();
+  return resolved;
+}
