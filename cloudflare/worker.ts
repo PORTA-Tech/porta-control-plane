@@ -1,4 +1,5 @@
 import { getReportPageByToken, type D1Database } from './src/sentReports.js';
+import { parseDeviceRegistrationRequest, registerDeviceOnD1 } from './src/deviceIdentity.js';
 
 interface Env {
   DB: D1Database;
@@ -38,7 +39,7 @@ export default {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
 
-    if (method === 'GET' && url.pathname === '/health') {
+    if (method === 'POST' && url.pathname === '/api/device/register') {\n      let body: unknown;\n      try { body = await request.json(); } catch { body = null; }\n      const payload = parseDeviceRegistrationRequest(body);\n      if (!payload) {\n        return response(JSON.stringify({ error_code: 'VALIDATION_ERROR', message: 'Invalid device registration payload.' }), 400, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n      try {\n        const result = await registerDeviceOnD1({\n          db: env.DB, payload,\n          sourceIp: request.headers.get('cf-connecting-ip'),\n          userAgent: request.headers.get('user-agent')\n        });\n        return response(JSON.stringify(result.deviceSecret\n          ? { ...result.value, deviceSecret: result.deviceSecret }\n          : result.value), 200, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      } catch {\n        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {\n          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'\n        });\n      }\n    }\n\n    if (method === 'GET' && url.pathname === '/health') {
       return response(JSON.stringify({ ok: true, service: 'reporta-control-plane', runtime: 'cloudflare-workers' }), 200, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
