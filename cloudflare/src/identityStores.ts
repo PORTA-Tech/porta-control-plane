@@ -66,7 +66,7 @@ export async function upsertOrganization(db: D1Database, organization: Organizat
 }
 
 function slugSegment(value: string): string {
-  return value.normalize('NFKD').replace(/[^\\x00-\\x7F]/g, '').toLowerCase()
+  return value.normalize('NFKD').replace(/[^\x00-\x7F]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'workspace';
 }
 
