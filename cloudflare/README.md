@@ -195,3 +195,10 @@ The D1 read layer now joins stored machine summaries to account, organization, m
 The staging Worker now has a two-minute Cron Trigger that drains up to 50 pending coarse app tokens per pass and classifies them through Anthropic Haiku. Results are validated against the closed eight-category set and written as `source='llm'`; D1 upserts never overwrite an operator override. A D1 state row enforces the source worker's 200-call-per-UTC-day ceiling across isolates and restarts. Failed model calls leave tokens pending for a later pass.
 
 The Cron is staging configuration only. The daily digest Cron and its email/deduplication pipeline are not yet ported.
+
+
+### Agent narrative endpoint
+
+The Worker now exposes `POST /api/agent/narrative` for the six morning/midday/end-of-day and reply moments. It validates the account UUID, narrative kind, and user-authored task facts; grounds the prompt in supplied measurements plus D1 history; uses the configured Anthropic key; and preserves the source service's fail-soft `{ line: null }` behavior when the model is unavailable or returns unusable output.
+
+Unlike the source's isolate-local cache and daily counter, the Worker uses D1 for a cross-isolate per-account/day budget of 16 calls and cached check-in lines. This prevents retries and multiple isolates from multiplying model spend. The endpoint remains device-auth guarded; full enforce-mode ownership parity must be validated before production use.
