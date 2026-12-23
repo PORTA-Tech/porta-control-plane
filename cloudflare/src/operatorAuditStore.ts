@@ -547,7 +547,6 @@ export async function applySignedConfigOnD1(
     });
     return { applied: false, reason };
   }
-  const accepted = true;
   const unsigned: Omit<ConfigLedgerRecordOnD1, 'hash'> = {
     configSeq: envelope.configSeq, configVersion: envelope.configVersion, appliedAtUtc,
     issuerId: actorId, payload: envelope.payload, rolloutStatus: 'promoting',
