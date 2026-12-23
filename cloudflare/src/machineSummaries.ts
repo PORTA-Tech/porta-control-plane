@@ -1,0 +1,105 @@
+import type { D1Database } from './sentReports.js';
+import { getDeviceProfile, upsertDeviceProfile } from './devices.js';
+import type { DeviceProfile } from '@porta/api-contracts';
+
+export type MachineSummary = Record<string, unknown> & {
+  machineId: string; machineName: string; userName: string; agentVersion: string;
+  schemaVersion: string; policyVersion: string; reportedAtUtc: string;
+  agentRunning: boolean; userSessionConnected: boolean; activityDetected: boolean;
+  captureContext: string; keyboardSignalActive: boolean; mouseSignalActive: boolean;
+  backendConnected: boolean; localApiAuthReady: boolean; dbMigrationFailed: boolean;
+  focusEpisodeQuality: number; focusEpisodeSeconds: number; focusEpisodeState: string;
+  deepWorkActive: boolean; pressureLevel: number; pressureConfidence: number;
+  overloadActive: boolean; breakNeeded: boolean; calibrationStage: string;
+  trustTier: string; modelConfidence: number; partialData: boolean;
+  missingMajorChannels: string[];
+};
+
+const nonEmpty = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0;
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const optionalString = (v: unknown): boolean => v === undefined || v === null || typeof v === 'string';
+
+export function normalizeMachineSummary(value: unknown): MachineSummary | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const p = value as Record<string, unknown>;
+  const requiredStrings = ['machineId','machineName','userName','agentVersion','schemaVersion','policyVersion','reportedAtUtc','captureContext','calibrationStage','trustTier'];
+  if (!requiredStrings.every(k => nonEmpty(p[k]))) return null;
+  const requiredBooleans = ['agentRunning','userSessionConnected','activityDetected','keyboardSignalActive','mouseSignalActive','backendConnected','localApiAuthReady','dbMigrationFailed','deepWorkActive','overloadActive','breakNeeded','partialData'];
+  if (!requiredBooleans.every(k => typeof p[k] === 'boolean')) return null;
+  const requiredNumbers = ['focusEpisodeQuality','focusEpisodeSeconds','pressureLevel','pressureConfidence','modelConfidence'];
+  if (!requiredNumbers.every(k => finite(p[k]))) return null;
+  if (!Array.isArray(p.missingMajorChannels) || !p.missingMajorChannels.every(x => typeof x === 'string')) return null;
+  for (const k of ['deviceId','accountId','orgId','lastActivityUtc','userAgentHeartbeatUtc','userAgentStartupSource','userAgentStartupState','userAgentLastLaunchReason','ownershipWarning','captureFailureReason','lastError','focusEpisodeReasonCode','focusEpisodeReasonText','attentionSegmentReasonCode','attentionSegmentReasonText','breakPendingAction','breakPendingReasonCode','userAgentSessionConnectState','focusAppIdentity','focusAppLabel']) {
+    if (!optionalString(p[k])) return null;
+  }
+  const kind = typeof p.attentionSegmentKind === 'string' ? p.attentionSegmentKind.toLowerCase() : 'focus';
+  const validKinds = ['focus','context_excursion','off_task_distraction','fragmentation_distraction','away'];
+  const state = typeof p.focusEpisodeState === 'string' ? p.focusEpisodeState.toLowerCase() : '';
+  if (!['keep','pause','decay','reset'].includes(state)) return null;
+  const breakValue = p.breakPendingKind ?? p.breakPendingAction;
+  let breakKind: string | null = null;
+  if (breakValue === 'short_break' || breakValue === 'stretch_break_suggestion') breakKind = 'short_break';
+  if (breakValue === 'long_break' || breakValue === 'break_suggestion') breakKind = 'long_break';
+  const quality = finite(p.focusEpisodeQuality) ? p.focusEpisodeQuality : (finite(p.taskContinuityScore) ? p.taskContinuityScore : null);
+  const seconds = finite(p.focusEpisodeSeconds) ? p.focusEpisodeSeconds : (finite(p.taskContinuitySeconds) ? p.taskContinuitySeconds : null);
+  const pressure = finite(p.pressureLevel) ? p.pressureLevel : (finite(p.overloadLikelihood) ? p.overloadLikelihood : null);
+  const confidence = finite(p.pressureConfidence) ? p.pressureConfidence : (finite(p.modelConfidence) ? p.modelConfidence : null);
+  if (quality === null || seconds === null || pressure === null || confidence === null) return null;
+  const canonical = {
+    ...p,
+    deviceId: nonEmpty(p.deviceId) ? p.deviceId.trim() : undefined,
+    machineId: (p.machineId as string).trim(), machineName: (p.machineName as string).trim(),
+    userName: (p.userName as string).trim(), reportedAtUtc: (p.reportedAtUtc as string).trim(),
+    focusEpisodeQuality: quality, focusEpisodeSeconds: seconds, focusEpisodeState: state,
+    attentionSegmentKind: validKinds.includes(kind) ? kind : 'focus',
+    attentionSegmentSeconds: finite(p.attentionSegmentSeconds) ? p.attentionSegmentSeconds : 0,
+    distractionEpisodeActive: typeof p.distractionEpisodeActive === 'boolean' ? p.distractionEpisodeActive : ['off_task_distraction','fragmentation_distraction'].includes(kind),
+    distractionEpisodeSeconds: finite(p.distractionEpisodeSeconds) ? p.distractionEpisodeSeconds : 0,
+    pressureLevel: pressure, pressureConfidence: confidence,
+    breakPendingKind: breakKind, breakNeeded: p.breakNeeded === true || breakKind !== null,
+    taskContinuityScore: quality, taskContinuitySeconds: seconds,
+    continuityState: state, overloadLikelihood: pressure
+  };
+  return canonical as MachineSummary;
+}
+
+export async function saveMachineSummary(db: D1Database, report: MachineSummary): Promise<void> {
+  await db.prepare(`INSERT INTO machine_summaries
+    (machine_id,machine_name,user_name,reported_at_utc,trust_tier,calibration_stage,capture_context,last_activity_utc,payload_json,updated_at_utc)
+    VALUES (?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(machine_id) DO UPDATE SET machine_name=excluded.machine_name,user_name=excluded.user_name,
+    reported_at_utc=excluded.reported_at_utc,trust_tier=excluded.trust_tier,calibration_stage=excluded.calibration_stage,
+    capture_context=excluded.capture_context,last_activity_utc=excluded.last_activity_utc,
+    payload_json=excluded.payload_json,updated_at_utc=excluded.updated_at_utc`)
+    .bind(report.machineId,report.machineName,report.userName,report.reportedAtUtc,report.trustTier,
+      report.calibrationStage,report.captureContext,typeof report.lastActivityUtc==='string'?report.lastActivityUtc:null,
+      JSON.stringify(report),new Date().toISOString()).run();
+}
+
+export async function reconcileSummaryDevice(db: D1Database, report: MachineSummary, trusted: boolean): Promise<void> {
+  const id = typeof report.deviceId === 'string' ? report.deviceId : '';
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) return;
+  const existing = await getDeviceProfile(db,id);
+  const stampRaw = report.reportedAtUtc;
+  const parsed = Date.parse(stampRaw);
+  const stamp = Number.isFinite(parsed) ? new Date(parsed).toISOString() : new Date().toISOString();
+  if (existing) {
+    const updated: DeviceProfile = {...existing,machineName:report.machineName,
+      deviceDisplayName:existing.deviceDisplayName===existing.machineName?report.machineName:existing.deviceDisplayName,
+      agentVersion:report.agentVersion,platform:existing.platform||'unknown',
+      lastSeenAt:Date.parse(existing.lastSeenAt)>=Date.parse(stamp)?existing.lastSeenAt:stamp,updatedAt:new Date().toISOString()};
+    await upsertDeviceProfile(db,updated);
+    return;
+  }
+  const profile: DeviceProfile = {
+    deviceId:id,orgId:null,machineName:report.machineName,deviceDisplayName:report.machineName,
+    platform:'unknown',agentVersion:report.agentVersion,status:'unlinked',firstSeenAt:stamp,lastSeenAt:stamp,
+    currentAccountId:null,revokedAt:null,createdAt:stamp,updatedAt:stamp
+  };
+  // Never backfill an account from an untrusted summary.
+  if (trusted && typeof report.accountId==='string' && typeof report.orgId==='string') {
+    profile.currentAccountId = null;
+    profile.orgId = null;
+  }
+  await upsertDeviceProfile(db,profile);
+}
