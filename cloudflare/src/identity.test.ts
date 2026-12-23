@@ -144,6 +144,13 @@ describe('D1 identity self-service routes', () => {
     mocks.updateAuthUserRecord.mockResolvedValue(user);
   });
 
+  it('serves the D1 configuration ledger to operators', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const response = await handleIdentity(request('/v1/config/ledger'), db);
+    expect(response?.status).toBe(200);
+    expect(mocks.readConfigLedgerOnD1).toHaveBeenCalledWith(db);
+  });
+
   it('returns the configuration ledger from audit events', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
     const response = await handleIdentity(request('/v1/audit/events'), db);
