@@ -1,4 +1,5 @@
 import type { AccountProfile, OrganizationProfile, Membership, ConsentRecord } from '@porta/api-contracts';
+import type { StoredAuthUserRecord } from './authUsers.js';
 import type { D1Database } from './sentReports.js';
 
 function decode<T>(value: T | string): T { return typeof value === 'string' ? JSON.parse(value) as T : value; }
@@ -50,4 +51,72 @@ export async function upsertConsentRecord(db:D1Database,c:ConsentRecord):Promise
  await db.prepare(`INSERT INTO consent_records(consent_id,scope,account_id,device_id,org_id,consent_version,consent_state,telemetry_level,consented_at,payload_json,updated_at)
  VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(consent_id) DO UPDATE SET scope=excluded.scope,account_id=excluded.account_id,device_id=excluded.device_id,org_id=excluded.org_id,consent_version=excluded.consent_version,consent_state=excluded.consent_state,telemetry_level=excluded.telemetry_level,consented_at=excluded.consented_at,payload_json=excluded.payload_json,updated_at=excluded.updated_at`)
  .bind(c.consentId,c.scope,c.accountId??null,c.deviceId??null,c.orgId??null,c.consentVersion,c.consentState,c.telemetryLevel??null,c.consentedAt,JSON.stringify(c),c.updatedAt).run();
+}
+ 
+export async function upsertOrganization(db: D1Database, organization: OrganizationProfile): Promise<void> {
+  await db.prepare(`INSERT INTO organizations (
+    org_id, org_name, org_slug, plan_tier, billing_account_id, payload_json, created_at, updated_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT(org_id) DO UPDATE SET org_name = excluded.org_name, org_slug = excluded.org_slug,
+    plan_tier = excluded.plan_tier, billing_account_id = excluded.billing_account_id,
+    payload_json = excluded.payload_json, updated_at = excluded.updated_at`)
+    .bind(organization.orgId, organization.orgName, organization.orgSlug ?? null,
+      organization.planTier, organization.billingAccountId ?? null, JSON.stringify(organization),
+      organization.createdAt, organization.updatedAt).run();
+}
+
+function slugSegment(value: string): string {
+  return value.normalize('NFKD').replace(/[^\\x00-\\x7F]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'workspace';
+}
+
+async function stableConsentId(scope: string, accountId: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest(
+    'SHA-256', new TextEncoder().encode(`porta-consent:${scope}:${accountId}::`)
+  ));
+  const hex = Array.from(digest.slice(0, 16), b => b.toString(16).padStart(2, '0')).join('').split('');
+  hex[12] = '4';
+  hex[16] = ((parseInt(hex[16] ?? '8', 16) & 3) | 8).toString(16);
+  const value = hex.join('');
+  return `${value.slice(0,8)}-${value.slice(8,12)}-${value.slice(12,16)}-${value.slice(16,20)}-${value.slice(20)}`;
+}
+
+export async function ensureAuthAccountIdentity(
+  db: D1Database, user: Pick<StoredAuthUserRecord, 'account_id'|'user_id'|'display_name'|'source'>,
+  account: AccountProfile
+): Promise<void> {
+  if (user.source !== 'default' && user.user_id.includes('@')) {
+    const memberships = await listMembershipsForAccount(db, account.accountId);
+    if (!memberships.some(m => m.status === 'active')) {
+      const now = new Date().toISOString();
+      const orgId = crypto.randomUUID();
+      const emailSeed = account.primaryEmail.split('@')[0] || account.accountId;
+      const organization: OrganizationProfile = {
+        orgId, orgName: `${account.displayName.trim() || 'Personal'} Workspace`,
+        orgSlug: `${slugSegment(emailSeed)}-${account.accountId.slice(0, 8)}`,
+        planTier: 'starter', billingAccountId: null, createdAt: now, updatedAt: now
+      };
+      const membership: Membership = {
+        membershipId: crypto.randomUUID(), accountId: account.accountId, orgId,
+        role: 'owner', status: 'active', invitedAt: now, joinedAt: now,
+        invitedByAccountId: account.accountId, createdAt: now, updatedAt: now
+      };
+      await upsertOrganization(db, organization);
+      await upsertMembership(db, membership);
+    }
+  }
+
+  const consents = await listConsentRecordsForAccount(db, account.accountId);
+  const existing = consents.find(c => c.scope === 'account_legal' && !c.deviceId && !c.orgId);
+  if (!existing || existing.consentState !== 'accepted' || existing.consentVersion !== 'v1') {
+    const now = new Date().toISOString();
+    const consent: ConsentRecord = {
+      consentId: existing?.consentId ?? await stableConsentId('account_legal', account.accountId),
+      scope: 'account_legal', accountId: account.accountId, deviceId: null, orgId: null,
+      consentVersion: 'v1', consentState: 'accepted', telemetryLevel: null,
+      consentedAt: existing?.consentState === 'accepted' ? existing.consentedAt : now,
+      updatedAt: now
+    };
+    await upsertConsentRecord(db, consent);
+  }
 }
