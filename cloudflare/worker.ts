@@ -5,6 +5,7 @@ import { handleAuth } from './src/auth.js';
 import { handleIdentity } from './src/identity.js';
 import { requireDeviceAuth } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
+import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } from './src/machineSummaries.js';
 
 interface Env {
   DB: D1Database;
@@ -156,6 +157,37 @@ export default {
         'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet',
         'Cache-Control': 'private, no-store'
       });
+    }
+
+
+    if (method === 'POST' && url.pathname === '/api/agent/machine-summary') {
+      try {
+        let raw: unknown;
+        try { raw = await request.json(); } catch { raw = null; }
+        const normalized = normalizeMachineSummary(raw);
+        if (!normalized) return response(JSON.stringify({ error: 'invalid machine summary payload' }), 400, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+        const identity = await (async () => {
+          const { attachDeviceIdentity } = await import('./src/deviceAuth.js');
+          return attachDeviceIdentity(env.DB, request);
+        })();
+        const credentialMatchesPayload = identity.deviceAuthenticated &&
+          (!normalized.deviceId || normalized.deviceId === identity.authenticatedDeviceId);
+        const trusted = identity.deviceAuthenticated && credentialMatchesPayload;
+        const payload = trusted ? normalized : {
+          ...normalized, accountId: null, orgId: null
+        };
+        await reconcileSummaryDevice(env.DB, payload, trusted);
+        await saveMachineSummary(env.DB, payload);
+        return response(JSON.stringify({ accepted: true, machineId: payload.machineId, reportedAtUtc: payload.reportedAtUtc }), 202, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
     }
 
     if (method === 'POST' && url.pathname === '/api/agent/action-events') {
