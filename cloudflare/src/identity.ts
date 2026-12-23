@@ -109,7 +109,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const config = await getConfigRuntimeStateOnD1(db);
     return json({
       state: state.state, activeConfigSeq: config.currentConfigSeq,
-      cooldownUntilUtc: state.cooldownUntilUtc, updatedAtUtc: state.updatedAtUtc
+      cooldownUntilUtc: state.cooldownUntilUtc, updatedAtUtc: new Date().toISOString()
     });
   }
   if (url.pathname === '/v1/rollout/transitions' && method === 'GET') {
