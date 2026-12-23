@@ -37,3 +37,11 @@ CREATE TABLE IF NOT EXISTS audit_dispatch_log (
 );
 CREATE INDEX IF NOT EXISTS idx_audit_dispatch_log_time
   ON audit_dispatch_log (dispatched_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS security_sensitive_policy (
+  policy_id TEXT PRIMARY KEY CHECK (policy_id = 'global'),
+  reauth_window_minutes INTEGER NOT NULL CHECK (reauth_window_minutes >= 1),
+  require_2fa_override INTEGER NOT NULL DEFAULT 0,
+  sensitive_actions_json TEXT NOT NULL,
+  updated_at_utc TEXT NULL
+);
