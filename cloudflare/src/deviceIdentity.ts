@@ -177,6 +177,6 @@ export async function issueCredentialForAccount(db:D1Database,deviceId:string,ac
 
 export async function authenticateAccountSession(db:D1Database,token:string):Promise<{accountId:string;userId:string}|null>{
  const session=await findAuthSessionRecordByToken(db,token);
- if(!session || session.revoked_at_utc || Date.parse(session.expires_at_utc)<=Date.now()) return null;
+ if(!session || session.session_type !== 'access' || session.revoked_at_utc || Date.parse(session.expires_at_utc)<=Date.now()) return null;
  return {accountId:session.account_id,userId:session.user_id};
 }
