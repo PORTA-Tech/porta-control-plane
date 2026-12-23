@@ -60,10 +60,10 @@ const MAX_SCALE_PER_10_MIN=6, MAX_TRAFFIC_SHIFT_PER_HOUR=50, GLOBAL_INTERVENTION
 const canonical=(v:unknown):string=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.entries(v as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>JSON.stringify(k)+':'+canonical(x)).join(',')+'}';
 async function deterministicUuid(seed:string):Promise<string>{
  const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(seed)));
- const hex=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('').slice(0,32).split('');
- hex[12]='4';hex[16]=((parseInt(hex[16]??'8',16)&0x3)|0x8).toString(16);
- const value=hex.join('');
- return value.slice(0,8)+'-'+value.slice(8,12)+'-'+value.slice(12,16)+'-'+value.slice(16,20)+'-'+value.slice(20,32);
+ const hex=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('').slice(0,32);
+ // Preserve the original Node engine's UUID-shaped deterministic identifier byte-for-byte:
+ // fixed version nibble "4" and fixed variant nibble "a" (not RFC variant normalization).
+ return hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-a'+hex.slice(17,20)+'-'+hex.slice(20,32);
 }
 function pemBytes(pem:string):ArrayBuffer {
  const b64=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\s/g,'');
