@@ -60,7 +60,7 @@ export function normalizeMachineSummary(value: unknown): MachineSummary | null {
     taskContinuityScore: quality, taskContinuitySeconds: seconds,
     continuityState: state, overloadLikelihood: pressure
   };
-  return canonical as MachineSummary;
+  return canonical as unknown as MachineSummary;
 }
 
 export async function saveMachineSummary(db: D1Database, report: MachineSummary): Promise<void> {
