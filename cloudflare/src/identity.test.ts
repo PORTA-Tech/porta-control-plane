@@ -30,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   listJoinedMachineActionEventsForMachineOnD1: vi.fn(), listRecentJoinedMachineActionEventsOnD1: vi.fn(),
   listUptimeSamplesOnD1: vi.fn(), listDailyStatsForAccountOnD1: vi.fn(), listDigestLogEntriesOnD1: vi.fn(),
   readGrowthSummary: vi.fn(), readGrowthSeries: vi.fn(), readGrowthCohorts: vi.fn(), readGrowthUserJourney: vi.fn(),
+  readAdapterControlsOnD1: vi.fn(), writeAdapterControlsOnD1: vi.fn(), nextAdapterPromotionStageOnD1: vi.fn(), cohortsForAdapterStageOnD1: vi.fn(),
   listSecurityRolesOnD1: vi.fn(), readSecurityPermissionsMatrixOnD1: vi.fn(), readPermissionsForRoleOnD1: vi.fn()
 }));
 
@@ -96,6 +97,7 @@ vi.mock('./machineUptime.js', () => ({ listUptimeSamplesOnD1: mocks.listUptimeSa
 vi.mock('./dailyStats.js', () => ({ listDailyStatsForAccountOnD1: mocks.listDailyStatsForAccountOnD1 }));
 vi.mock('./digestLogs.js', () => ({ listDigestLogEntriesOnD1: mocks.listDigestLogEntriesOnD1 }));
 vi.mock('./growthReadService.js', () => ({ readGrowthSummary: mocks.readGrowthSummary, readGrowthSeries: mocks.readGrowthSeries, readGrowthCohorts: mocks.readGrowthCohorts, readGrowthUserJourney: mocks.readGrowthUserJourney }));
+vi.mock('./adapterStore.js', () => ({ readAdapterControlsOnD1: mocks.readAdapterControlsOnD1, writeAdapterControlsOnD1: mocks.writeAdapterControlsOnD1, nextAdapterPromotionStageOnD1: mocks.nextAdapterPromotionStageOnD1, cohortsForAdapterStageOnD1: mocks.cohortsForAdapterStageOnD1 }));
 vi.mock('./securityPermissions.js', () => ({
   listSecurityRolesOnD1: mocks.listSecurityRolesOnD1,
   readSecurityPermissionsMatrixOnD1: mocks.readSecurityPermissionsMatrixOnD1,
@@ -173,6 +175,10 @@ describe('D1 identity self-service routes', () => {
     mocks.readGrowthSeries.mockResolvedValue({ metric: 'registrations', interval: 'day', timezone: 'UTC', points: [{ bucketStartUtc: '2026-12-23T00:00:00.000Z', bucketEndUtc: '2026-12-24T00:00:00.000Z', value: 1 }] });
     mocks.readGrowthCohorts.mockResolvedValue({ timezone: 'UTC', rows: [{ cohortDate: '2026-12-01', registeredUsers: 1, activatedUsers: 1, windows: [] }] });
     mocks.readGrowthUserJourney.mockResolvedValue({ accountId: 'account-1', userId: 'person@example.com', source: 'custom', registrationAtUtc: '2026-12-01T00:00:00.000Z', activationAtUtc: null, events: [], activeDays: [] });
+    mocks.readAdapterControlsOnD1.mockResolvedValue({ featureAdapterEnabled: false, allowedCohorts: ['canary-1'], rateLimit: 100, circuitBreakerThreshold: 5, schemaVersion: '1.0.0', promotionStage: 'CANARY' });
+    mocks.writeAdapterControlsOnD1.mockResolvedValue(undefined);
+    mocks.nextAdapterPromotionStageOnD1.mockReturnValue('LIMITED');
+    mocks.cohortsForAdapterStageOnD1.mockReturnValue(['canary-1','canary-5']);
     mocks.listSecurityRolesOnD1.mockReturnValue([{ role: 'viewer' }]);
     mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({ rows: [] });
     mocks.readPermissionsForRoleOnD1.mockReturnValue(['read']);
@@ -214,6 +220,46 @@ describe('D1 identity self-service routes', () => {
     const detail = await handleIdentity(request('/v1/machines/machine-1'), db);
     expect(detail?.status).toBe(200);
     expect(mocks.getJoinedMachineSummaryOnD1).toHaveBeenCalledWith(db, 'machine-1');
+  });
+
+  it('serves D1 adapter controls and enforces feature-gate and rollout-state guards', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const controls = await handleIdentity(request('/v1/adapter/controls'), db, {});
+    expect(controls?.status).toBe(200);
+    await expect(controls?.json()).resolves.toMatchObject({ feature_adapter_enabled: false, promotion_stage: undefined });
+    const disabled = await handleIdentity(request('/v1/adapter/controls', 'POST', {
+      feature_adapter_enabled: true, allowed_cohorts: ['canary-1'], rate_limit: 100,
+      circuit_breaker_threshold: 5, schema_version: '1.0.0'
+    }), db, {});
+    expect(disabled?.status).toBe(412);
+    const blocked = await handleIdentity(request('/v1/adapter/controls', 'POST', {
+      feature_adapter_enabled: true, allowed_cohorts: ['canary-1'], rate_limit: 100,
+      circuit_breaker_threshold: 5, schema_version: '1.0.0'
+    }), db, { CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED: 'true' });
+    expect(blocked?.status).toBe(409);
+    mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'PROMOTING', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
+    const enabled = await handleIdentity(request('/v1/adapter/controls', 'POST', {
+      feature_adapter_enabled: true, allowed_cohorts: ['canary-1'], rate_limit: 100,
+      circuit_breaker_threshold: 5, schema_version: '1.0.0'
+    }), db, { CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED: 'true' });
+    expect(enabled?.status).toBe(200);
+    expect(mocks.writeAdapterControlsOnD1).toHaveBeenCalledWith(db, expect.objectContaining({ featureAdapterEnabled: true }), user.user_id);
+  });
+
+  it('evaluates D1 adapter observability, promotion and replay-log reads', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    const observability = await handleIdentity(request('/v1/adapter/observability'), db, {});
+    expect(observability?.status).toBe(200);
+    await expect(observability?.json()).resolves.toMatchObject([{ cohort: 'stable', metrics_available: false }]);
+    mocks.readAdapterControlsOnD1.mockResolvedValue({ featureAdapterEnabled: true, allowedCohorts: ['canary-1'], rateLimit: 100, circuitBreakerThreshold: 5, schemaVersion: '1.0.0', promotionStage: 'CANARY' });
+    mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'PROMOTING', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
+    const path = await handleIdentity(request('/v1/adapter/promotion-path'), db, { CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED: 'true' });
+    expect(path?.status).toBe(200);
+    await expect(path?.json()).resolves.toMatchObject({ allowed_to_advance: true, next_stage: 'LIMITED' });
+    mocks.listOperatorAuditEventsOnD1.mockResolvedValue([{ eventId: 'event-1', actorId: 'operator-1', action: 'adapter.promotion_advanced', occurredAtUtc: '2026-12-23T08:00:00.000Z', metadata: { cohort: 'canary-1' } }]);
+    const replay = await handleIdentity(request('/v1/adapter/replay-log?cohort=canary-1'), db, {});
+    expect(replay?.status).toBe(200);
+    await expect(replay?.json()).resolves.toMatchObject([{ event_id: 'event-1', outcome: 'applied', cohort: 'canary-1' }]);
   });
 
   it('serves D1 growth summary, series, cohorts and user journey routes', async () => {
