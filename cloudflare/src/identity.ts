@@ -8,6 +8,8 @@ import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
 import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1, applySignedConfigOnD1, getConfigRuntimeStateOnD1, getRolloutRuntimeStateOnD1, listRolloutTransitionsOnD1, transitionRolloutStateOnD1, clearExpiredRolloutCooldownOnD1, readRolloutValidationReportOnD1, upsertRolloutValidationReportOnD1, RolloutValidationErrorOnD1, verifyConfigLedgerIntegrityOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
+import { listMachineSummariesOnD1 } from './machineSummaries.js';
+import { listPresenceOnD1 } from './agentPresence.js';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -50,6 +52,26 @@ async function recordOperatorAccessDenial(
       })
     ]);
   } catch { /* audit failure must not turn a denial into an authorization success */ }
+}
+
+function cohortForAgentId(agentId: string): 'stable' | 'canary-1' | 'canary-5' | 'internal' | 'experimental' {
+  const hash = Array.from(agentId).reduce((acc, ch) => ((acc * 33) ^ ch.charCodeAt(0)) >>> 0, 5381);
+  const bucket = hash % 100;
+  if (bucket < 90) return 'stable';
+  if (bucket < 91) return 'canary-1';
+  if (bucket < 96) return 'canary-5';
+  if (bucket < 98) return 'internal';
+  return 'experimental';
+}
+function nodeDegradation(summary: {
+  reportedAtUtc: string; agentRunning: boolean; dbMigrationFailed: boolean;
+  userSessionConnected: boolean; activityDetected: boolean; deepWorkActive: boolean;
+}, signatureValid: boolean, staleSeconds: number): 'normal' | 'degraded' {
+  if (!signatureValid || !summary.agentRunning || summary.dbMigrationFailed) return 'degraded';
+  const heartbeat = Date.parse(summary.reportedAtUtc);
+  if (Number.isFinite(heartbeat) && Date.now() - heartbeat > staleSeconds * 1000) return 'degraded';
+  if (!summary.userSessionConnected || (!summary.activityDetected && !summary.deepWorkActive)) return 'degraded';
+  return 'normal';
 }
 
 function rolloutDryRunView(state: 'IDLE' | 'PROMOTING' | 'MONITORING' | 'HALTED' | 'ROLLED_BACK' | 'COOLDOWN') {
@@ -101,7 +123,7 @@ function parseBearer(request: Request): string | null {
   return match?.[1]?.trim() || null;
 }
 
-export async function handleIdentity(request: Request, db: D1Database, env: { CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string } = {}): Promise<Response | null> {
+export async function handleIdentity(request: Request, db: D1Database, env: { CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_PUBLIC_KEY_PEM?: string; CONTROL_PLANE_TRUSTED_ISSUERS?: string; CONTROL_PLANE_CLOCK_SKEW_MS?: string; NODE_STALE_HEARTBEAT_SECONDS?: string } = {}): Promise<Response | null> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   if (!url.pathname.startsWith('/v1/')) return null;
@@ -122,6 +144,28 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/nodes/snapshot' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    const summaries = await listMachineSummariesOnD1(db);
+    const presence = await listPresenceOnD1(db);
+    const presenceById = new Map(presence.map(row => [row.agentId, row]));
+    const parsedStale = Number(env.NODE_STALE_HEARTBEAT_SECONDS ?? 30);
+    const staleSeconds = Number.isFinite(parsedStale) ? parsedStale : 30;
+    const rows = summaries.map(summary => {
+      const device = presenceById.get(summary.machineId);
+      const signatureValid = device?.signatureValidity ?? (!summary.dbMigrationFailed && summary.localApiAuthReady);
+      const degradation = nodeDegradation(summary, signatureValid, staleSeconds);
+      return {
+        node_id: summary.machineId, cohort: cohortForAgentId(summary.machineId),
+        config_seq: device?.configSeq ?? 0, signature_valid: signatureValid,
+        last_heartbeat: summary.reportedAtUtc, degradation_state: degradation,
+        SLO_compliance: degradation === 'degraded' ? 'breach' : 'compliant'
+      };
+    }).sort((a, b) => Date.parse(b.last_heartbeat) - Date.parse(a.last_heartbeat));
+    return json(rows);
+  }
   if (url.pathname === '/v1/rollout/state' && method === 'GET') {
     if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
