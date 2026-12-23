@@ -1,0 +1,67 @@
+# API and runtime migration inventory
+
+This inventory is based on the current `src/app.ts` and `src/main.ts` on the migration branch. It is a porting checklist, not a claim that these routes are implemented on Workers.
+
+## Public and product routes
+
+| Existing mount / route | Purpose | Migration notes |
+|---|---|---|
+| `GET /health` | Build and process health | Replace build metadata with Worker deployment metadata. |
+| `GET /launch` | Desktop launch / mobile information page | Port as a static HTML response; preserve route-specific CSP. |
+| `/auth/*` | Account authentication | Port all controller routes and session semantics; review password hashing/runtime compatibility. |
+| `/api/agent/*` | Agent API | High priority; device-authenticated; preserve request/response contracts. |
+| `/api/reports/*` | Report preview, send, delete | Critical: preserve device authentication, report ID idempotency, record-before-send, sender identity resolution, and no automatic resend. |
+| `GET /r/:token` | Permanent client report page | Public token-only access; only sent reports resolve; uniform 404; frozen HTML; no expiry; restrictive CSP and noindex headers. |
+| `/api/device/*` | Device identity / credentials | Preserve issuance audit and credential hash-only storage. |
+| `/api/client-release/*` | Client release metadata | Port response and compatibility rules. |
+| `/api/download-request/*` | Website download request | Preserve CORS and validation. |
+
+## Operator API
+
+All `/v1/*` routes are protected by `requireAuthenticatedOperator` and `enforceRbacPolicy` before their controllers. Do not expose any of these routes before the Worker implementation has equivalent authentication and policy enforcement.
+
+| Mount | Controller |
+|---|---|
+| `/v1/config` | config |
+| `/v1/rollout` | rollout |
+| `/v1/slo` | SLO |
+| `/v1` | identity |
+| `/v1/nodes` | nodes |
+| `/v1/machines` | machines |
+| `/v1/actions` | actions |
+| `/v1/growth` | growth |
+| `/v1/digest` | digest |
+| `/v1/cohorts` | cohorts |
+| `/v1/experiments` | experiments |
+| `/v1/adapter` | adapter |
+| `/v1/audit` | audit |
+| `/v1/policy` | policy |
+| `/v1/security` | security |
+| `/v1/rbac` | RBAC |
+| `/v1/system` | system health |
+| `/v1/categories` | app categories |
+
+## Runtime work that cannot be copied unchanged
+
+- Express middleware and `Router` controllers use Node request/response APIs. Port to Fetch API handlers (or a Worker-native router) while retaining exact paths, status codes, payloads, headers, and auth boundaries.
+- PostgreSQL access through `pg.Pool` must become D1 prepared statements. SQL placeholders, JSON serialization, date handling, transactions, row-count checks, and conflict semantics all need explicit conversion.
+- `.data` filesystem stores must move to durable D1/R2 storage or Worker environment configuration. Do not replace durable audit records with process memory.
+- The two `setInterval` jobs in `src/main.ts` must become Cloudflare scheduled handlers. The daily digest and app-category categorizer need independent schedules, durable deduplication/budget state, and retry/failure semantics.
+- Runtime secrets/configuration (Resend, Anthropic, signing keys, public URL, CORS origins) must use Worker bindings/secrets, never source-code literals for credentials.
+
+## Porting order
+
+1. D1 schema and SQL compatibility checks.
+2. Worker entry point, shared response/security/CORS helpers, and health route.
+3. D1 repository adapter and tests for report storage semantics.
+4. Permanent report page route.
+5. Device authentication and report preview/send/delete.
+6. Agent and device identity routes.
+7. Auth and operator authentication/RBAC.
+8. Remaining operator route groups.
+9. Scheduled jobs and durable job state.
+10. Data export/import rehearsal, parity tests, and controlled cutover.
+
+## Release gate
+
+A Worker build or a passing health route is not production readiness. Do not switch DNS, desktop app API URLs, or Render traffic until route parity, auth tests, report idempotency, email delivery, permanent-link behavior, scheduled-job deduplication, and a verified data import have passed. Keep Render and its database intact until then.
