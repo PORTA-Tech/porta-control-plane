@@ -22,11 +22,13 @@ function pageFromBody(body:Record<string,unknown>,fromName:string,sentOn:string)
  const daily=(Array.isArray(body.daily)?body.daily:[]).map(x=>{const d=(x??{}) as Record<string,unknown>;const seg=Array.isArray(d.segments)?d.segments:[];return {label:str(d.dateLabel)||str(d.dateLocal),hours:num(d.hours),segments:seg.map(y=>{const s=(y??{}) as Record<string,unknown>;const ref=refs.get(str(s.lineId));return {taskLabel:ref?.label??'',colourSlot:ref?.slot??0,hours:num(s.hours)};}).filter(x=>x.hours>0)};});
  return {projectName,period:`${start} – ${end}`,preparedBy:fromName,sentOn,summary:str(body.summary),tasks,days:daily,nextSteps:(Array.isArray(body.nextSteps)?body.nextSteps:[]).map(str).filter(Boolean)};
 }
-async function sender(db:D1Database,accountId:string):Promise<{fromName:string;replyTo:string}|null>{
- const a=await getAccount(db,accountId);if(!a)return null;
+async function sender(db:D1Database,accountId:string):Promise<{ok:true;fromName:string;replyTo:string}|{ok:false;reason:string}>{
+ const a=await getAccount(db,accountId);if(!a)return {ok:false,reason:'account_not_found'};
  const fromName=str(a.displayName),replyTo=str(a.primaryEmail);
- if(!fromName||isSynthetic(replyTo)||!validEmail(replyTo))return null;
- return {fromName,replyTo};
+ if(!fromName)return {ok:false,reason:'from_name_missing'};
+ if(isSynthetic(replyTo))return {ok:false,reason:'reply_to_synthetic'};
+ if(!validEmail(replyTo))return {ok:false,reason:'reply_to_invalid'};
+ return {ok:true,fromName,replyTo};
 }
 async function token():Promise<string>{const b=crypto.getRandomValues(new Uint8Array(32));let s='';for(const x of b)s+=String.fromCharCode(x);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/g,'');}
 async function sendResend(env:Env,input:{to:string;subject:string;html:string;fromName:string;replyTo:string}):Promise<boolean>{
@@ -47,7 +49,7 @@ export async function handleReports(request:Request,env:Env):Promise<Response|nu
  if(method==='GET'&&p==='/api/reports/sender'){
   const accountId=str(u.searchParams.get('accountId'));if(!accountId)return json({success:false,reason:'account_id_required'},400);
   const access=await allowDeviceAccountAccess(env.DB,identity,accountId,env);if(!access.allowed)return json({success:false,reason:'device_account_mismatch'},403);
-  const s=await sender(env.DB,accountId);return json(s?{success:true,fromName:s.fromName,fromAddress:FROM_ADDRESS,replyTo:s.replyTo}:{success:false,reason:'account_or_sender_invalid'});
+  const s=await sender(env.DB,accountId);return s.ok?json({success:true,fromName:s.fromName,fromAddress:FROM_ADDRESS,replyTo:s.replyTo}):json({success:false,reason:s.reason});
  }
  if(method==='POST'&&p==='/api/reports/summary'){
   let body:Record<string,unknown>;try{body=await request.json() as Record<string,unknown>;}catch{return json({success:false,reason:'invalid_json'},400);}
@@ -72,7 +74,7 @@ export async function handleReports(request:Request,env:Env):Promise<Response|nu
   let body:Record<string,unknown>;try{body=await request.json() as Record<string,unknown>;}catch{return json({success:false,reason:'invalid_json'},400);}
   const accountId=accountIdFor(body);if(!accountId)return json({success:false,reason:'account_id_required'},400);
   const access=await allowDeviceAccountAccess(env.DB,identity,accountId,env);if(!access.allowed)return json({success:false,reason:'device_account_mismatch'},403);
-  const s=await sender(env.DB,accountId);if(!s)return json({success:false,reason:'sender_invalid'});
+  const s=await sender(env.DB,accountId);if(!s.ok)return json({success:false,reason:s.reason});
   if(p.endsWith('/preview')){
    const page=pageFromBody(body,s.fromName,'Preview — not yet sent');if(!page)return json({success:false,reason:'invalid_report'},400);
    return json({success:true,subject:`${page.projectName} — progress report, ${page.period}`,html:buildReportPage(page),fromName:s.fromName,fromAddress:FROM_ADDRESS,replyTo:s.replyTo});
