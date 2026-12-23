@@ -101,3 +101,20 @@ The Worker still does not expose the production device endpoints. Porting the mi
 The Worker now exposes `POST /api/device/register` using the D1 device profile and credential modules. It preserves the important boot-time behaviour: registration does not require a signed-in user, an existing device link is retained, and a plaintext credential is returned only once for a linked, non-revoked device on a credential-capable agent version (or an explicit capability flag). Existing credentials are not rotated by a reboot/registration call. Credential issuance audit records are best-effort, matching the current service.
 
 The route is intentionally only a partial port of the Express controller. Device capture-consent synchronization and its lifecycle growth events are not yet wired into this Worker route. The account-session routes (`link-account`, `unlink-account`, and `issue-credential`) are also not exposed: they require the remaining account, organization, membership, consent, and session middleware/controller behaviour to be ported first. Do not treat device identity migration as complete.
+
+
+### Account-scoped device identity routes (in progress)
+
+The Worker now also exposes the following session-protected routes:
+
+- `POST /api/device/link-account`: requires a valid bearer session, requires the body account ID to equal the session account, and checks that the account and organization exist and that the account has an active membership.
+- `POST /api/device/unlink-account`: requires a valid bearer session and always scopes the unlink to the session account, even if the caller omits `accountId`.
+- `POST /api/device/issue-credential`: requires a valid bearer session, checks device ownership and revoked state, rotates the credential, and records issuance history.
+
+The D1 identity store now covers account/organization lookup, membership lookup/upsert, and consent persistence. Device registration also synchronizes a device-capture consent record when the supplied account/org matches the existing device link and the membership is active.
+
+Remaining identity work includes full account-auth lifecycle routes (registration/login/refresh/password reset/profile), account materialization and workspace provisioning, lifecycle growth events, device revoke routes, admin identity views, and the full consent/growth audit semantics. The session endpoint uses the already-ported session hash store, but login cannot be enabled until the existing scrypt password format is ported and verified.
+
+### Automated validation setup
+
+A branch-specific GitHub Actions workflow now runs the Cloudflare Vitest suite, TypeScript checking, and SQLite execution of the D1 schema migration. This workflow is a validation gate; no successful run is claimed until GitHub reports it green. The Worker is still a migration scaffold, not a complete replacement for the existing Express control plane.
