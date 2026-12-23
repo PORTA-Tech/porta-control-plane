@@ -326,8 +326,10 @@ export default {
         await saveMachineSummary(env.DB, payload);
         await appendUptimeSampleOnD1(env.DB,payload);
         if (trusted) {
-          await recordMachineInstalledOnD1(env.DB,payload,(typeof payload.accountId === 'string' ? payload.accountId : null) ?? reconciledDevice?.currentAccountId ?? null,
-            typeof payload.orgId === 'string' ? payload.orgId : null);
+          try {
+            await recordMachineInstalledOnD1(env.DB,payload,(typeof payload.accountId === 'string' ? payload.accountId : null) ?? reconciledDevice?.currentAccountId ?? null,
+              typeof payload.orgId === 'string' ? payload.orgId : null);
+          } catch { /* installation event is idempotent and must not block machine summary ingestion */ }
           if (reconciledDevice?.status === 'active' && reconciledDevice.currentAccountId && hasTrustworthySummaryActivity(payload)) {
             await recordActiveDayAndMaybeActivateOnD1(env.DB,{accountId:reconciledDevice.currentAccountId,
               orgId:reconciledDevice.orgId ?? (typeof payload.orgId==='string'?payload.orgId:null),report:payload});
