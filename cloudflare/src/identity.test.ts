@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(), incrementAuditMetricOnD1: vi.fn(),
   readConfigLedgerOnD1: vi.fn(), applySignedConfigOnD1: vi.fn(), getConfigRuntimeStateOnD1: vi.fn(),
   getRolloutRuntimeStateOnD1: vi.fn(), listRolloutTransitionsOnD1: vi.fn(), transitionRolloutStateOnD1: vi.fn(), clearExpiredRolloutCooldownOnD1: vi.fn(),
+  readRolloutValidationReportOnD1: vi.fn(), upsertRolloutValidationReportOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -76,6 +77,8 @@ vi.mock('./operatorAuditStore.js', () => ({
   listRolloutTransitionsOnD1: mocks.listRolloutTransitionsOnD1,
   transitionRolloutStateOnD1: mocks.transitionRolloutStateOnD1,
   clearExpiredRolloutCooldownOnD1: mocks.clearExpiredRolloutCooldownOnD1,
+  readRolloutValidationReportOnD1: mocks.readRolloutValidationReportOnD1,
+  upsertRolloutValidationReportOnD1: mocks.upsertRolloutValidationReportOnD1,
   incrementAuditMetricOnD1: mocks.incrementAuditMetricOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
@@ -134,6 +137,8 @@ describe('D1 identity self-service routes', () => {
     mocks.listRolloutTransitionsOnD1.mockResolvedValue([]);
     mocks.transitionRolloutStateOnD1.mockResolvedValue({ ok: true, state: { state: 'PROMOTING' }, transition: { changed: true, idempotent: false, from: 'IDLE', to: 'PROMOTING', atUtc: '2026-12-23T08:00:00.000Z', reason: 'operator_promote' } });
     mocks.clearExpiredRolloutCooldownOnD1.mockResolvedValue(undefined);
+    mocks.readRolloutValidationReportOnD1.mockResolvedValue(null);
+    mocks.upsertRolloutValidationReportOnD1.mockResolvedValue({ suiteName: 'smoke', passed: true });
     mocks.incrementAuditMetricOnD1.mockResolvedValue(undefined);
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
@@ -157,6 +162,20 @@ describe('D1 identity self-service routes', () => {
     mocks.updateAuthUserRecord.mockResolvedValue(user);
   });
 
+  it('reads and updates D1 rollout validation gate reports', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    const missing = await handleIdentity(request('/v1/rollout/validation-gates'), db);
+    expect(missing?.status).toBe(404);
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const payload = {
+      suiteName: 'smoke', machineId: 'machine-1', generatedAtUtc: '2026-12-23T08:00:00.000Z',
+      gates: [{ gateId: 'api', name: 'API', success: true, detail: 'healthy', checkedAtUtc: '2026-12-23T08:00:00.000Z' }]
+    };
+    const updated = await handleIdentity(request('/v1/rollout/validation-gates', 'POST', payload), db);
+    expect(updated?.status).toBe(201);
+    expect(mocks.upsertRolloutValidationReportOnD1).toHaveBeenCalledWith(db, payload, user.user_id);
+  });
+
   it('returns the deterministic rollout dry-run preview', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
     mocks.getRolloutRuntimeStateOnD1.mockResolvedValue({ state: 'IDLE', cooldownUntilUtc: null, updatedAtUtc: '2026-12-23T08:00:00.000Z' });
@@ -178,12 +197,12 @@ describe('D1 identity self-service routes', () => {
     expect(mocks.transitionRolloutStateOnD1).toHaveBeenCalledWith(db, 'PROMOTING', user.user_id, 'operator_promote');
   });
 
-  it('requires admin plus recent re-authentication for rollout rollback', async () => {
-    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+  it('requires operator role plus recent re-authentication for rollout rollback', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
     const denied = await handleIdentity(request('/v1/rollout/rollback', 'POST'), db);
     expect(denied?.status).toBe(403);
     expect(mocks.transitionRolloutStateOnD1).not.toHaveBeenCalled();
-    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
     mocks.findAuthSessionRecordByToken.mockResolvedValue({ reauth_expires_at_utc: '2000-01-01T00:00:00.000Z' });
     const reauthDenied = await handleIdentity(request('/v1/rollout/rollback', 'POST'), db);
     expect(reauthDenied?.status).toBe(403);
