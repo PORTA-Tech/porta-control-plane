@@ -5,6 +5,7 @@ import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './policyEngi
 
 function database() {
   let stateJson: string | null = null;
+  let lockOwner: string | null = null;
   const commands: Record<string, unknown>[] = [];
   const traces: Record<string, unknown>[] = [];
   const metrics = new Map<string, number>();
@@ -22,6 +23,16 @@ function database() {
         },
         async all<T>() { return { success: true, results: [] as T[] }; },
         async run() {
+          if (sql.includes('UPDATE policy_engine_execution_lock')) {
+            if (sql.includes('SET owner_token = NULL')) {
+              if (lockOwner !== String(values[0])) return { success: true, meta: { changes: 0 } };
+              lockOwner = null;
+              return { success: true, meta: { changes: 1 } };
+            }
+            if (lockOwner !== null) return { success: true, meta: { changes: 0 } };
+            lockOwner = String(values[0]);
+            return { success: true, meta: { changes: 1 } };
+          }
           if (sql.includes('INSERT INTO policy_engine_runtime_state')) stateJson = String(values[0]);
           else if (sql.includes('INSERT INTO signed_intervention_commands')) commands.push(JSON.parse(String(values[10])) as Record<string, unknown>);
           else if (sql.includes('INSERT OR IGNORE INTO audit_decision_traces')) traces.push({
@@ -101,5 +112,14 @@ describe('Cloudflare D1 policy engine', () => {
     await expect(evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), '')).rejects.toThrow('private key is not configured');
     expect(commands).toHaveLength(0);
     expect(getState()).toBeNull();
+  });
+
+  it('rejects a concurrent evaluation while another evaluation owns the durable lock', async () => {
+    const { db } = database();
+    const key = signingKey();
+    const first = evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), key);
+    await expect(evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:01.000Z'), key))
+      .rejects.toThrow('already running');
+    await first;
   });
 });
