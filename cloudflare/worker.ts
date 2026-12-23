@@ -2,6 +2,7 @@ import { getReportPageByToken, type D1Database } from './src/sentReports.js';
 import { parseDeviceRegistrationRequest, registerDeviceOnD1, linkDeviceOnD1, unlinkDeviceOnD1, issueCredentialForAccount, authenticateAccountSession } from './src/deviceIdentity.js';
 import { handleReports } from './src/reports.js';
 import { handleAuth } from './src/auth.js';
+import { handleIdentity } from './src/identity.js';
 
 interface Env {
   DB: D1Database;
@@ -153,6 +154,17 @@ export default {
         'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet',
         'Cache-Control': 'private, no-store'
       });
+    }
+
+    if (url.pathname.startsWith('/v1/')) {
+      try {
+        const identityResponse = await handleIdentity(request, env.DB);
+        if (identityResponse) return response(identityResponse.body, identityResponse.status, identityResponse.headers);
+      } catch {
+        return response(JSON.stringify({ error_code: 'INTERNAL_ERROR', message: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
     }
 
     if (url.pathname.startsWith('/api/reports/')) {
