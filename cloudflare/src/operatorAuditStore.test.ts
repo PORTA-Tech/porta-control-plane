@@ -1,0 +1,43 @@
+import { describe, expect, it, vi } from 'vitest';
+import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1 } from './operatorAuditStore.js';
+import type { D1Database } from './sentReports.js';
+
+function database() {
+  const batch = vi.fn(async (statements: unknown[]) => statements.map(() => ({ meta: { changes: 1 } })));
+  const all = vi.fn(async () => ({ results: [] }));
+  const run = vi.fn(async () => ({ meta: { changes: 1 } }));
+  const statement = { bind: vi.fn(() => statement), all, run };
+  const db = { prepare: vi.fn(() => statement), batch } as unknown as D1Database;
+  return { db, batch, all, run, statement };
+}
+describe('D1 operator audit and outbox', () => {
+  it('writes audit event and outbox record in one D1 batch', async () => {
+    const { db, batch } = database();
+    const event = await appendOperatorAuditEventOnD1(db, 'admin@example.com', 'rbac.assign', 'rbac.assignment', { result: 'ALLOWED' });
+    expect(event).toMatchObject({ actorId: 'admin@example.com', action: 'rbac.assign', target: 'rbac.assignment' });
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch.mock.calls[0]?.[0]).toHaveLength(2);
+  });
+  it('rejects incomplete actor/action/target fields', async () => {
+    const { db, batch } = database();
+    await expect(appendOperatorAuditEventOnD1(db, ' ', 'action', 'target')).rejects.toThrow('Invalid audit event');
+    expect(batch).not.toHaveBeenCalled();
+  });
+  it('lists events and pending outbox records with bounded limits', async () => {
+    const { db, all, statement } = database();
+    await listOperatorAuditEventsOnD1(db, 999999);
+    expect(statement.bind).toHaveBeenCalledWith(5000);
+    await listPendingAuditOutboxOnD1(db, -1);
+    expect(statement.bind).toHaveBeenCalledWith(1);
+    expect(all).toHaveBeenCalledTimes(2);
+  });
+  it('marks outbox deliveries and failures only while pending', async () => {
+    const { db, run, statement } = database();
+    expect(await markAuditOutboxDeliveredOnD1(db, 'outbox-1')).toBe(true);
+    expect(statement.bind).toHaveBeenLastCalledWith(expect.any(String), 'outbox-1');
+    expect(await markAuditOutboxFailedOnD1(db, 'outbox-2', 'network error')).toBe(true);
+    expect(statement.bind).toHaveBeenLastCalledWith('network error', 'outbox-2');
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+});
