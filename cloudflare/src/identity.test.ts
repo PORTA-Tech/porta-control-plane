@@ -79,6 +79,7 @@ vi.mock('./operatorAuditStore.js', () => ({
   clearExpiredRolloutCooldownOnD1: mocks.clearExpiredRolloutCooldownOnD1,
   readRolloutValidationReportOnD1: mocks.readRolloutValidationReportOnD1,
   upsertRolloutValidationReportOnD1: mocks.upsertRolloutValidationReportOnD1,
+  RolloutValidationErrorOnD1: class extends Error { status = 400; code = 'VALIDATION_ERROR'; },
   incrementAuditMetricOnD1: mocks.incrementAuditMetricOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
