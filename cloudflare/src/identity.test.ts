@@ -14,7 +14,8 @@ const mocks = vi.hoisted(() => ({
   listDeviceProfilesForAccount: vi.fn(),
   upsertDeviceProfile: vi.fn(),
   authenticateAccountSession: vi.fn(),
-  resolveAssignedRoleForUserOnD1: vi.fn()
+  resolveAssignedRoleForUserOnD1: vi.fn(),
+  listOperatorAuditEventsOnD1: vi.fn()
 }));
 
 vi.mock('./authUsers.js', () => ({
@@ -40,6 +41,9 @@ vi.mock('./deviceIdentity.js', () => ({
 }));
 vi.mock('./rbacStore.js', () => ({
   resolveAssignedRoleForUserOnD1: mocks.resolveAssignedRoleForUserOnD1
+}));
+vi.mock('./operatorAuditStore.js', () => ({
+  listOperatorAuditEventsOnD1: mocks.listOperatorAuditEventsOnD1
 }));
 
 import { handleIdentity } from './identity.js';
@@ -70,6 +74,7 @@ describe('D1 identity self-service routes', () => {
     vi.clearAllMocks();
     mocks.authenticateAccountSession.mockResolvedValue({ accountId: 'account-1', userId: user.user_id });
     mocks.resolveAssignedRoleForUserOnD1.mockImplementation(async (_db: unknown, _userId: string, fallback: string) => fallback);
+    mocks.listOperatorAuditEventsOnD1.mockResolvedValue([]);
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.getAccount.mockResolvedValue(account);
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
@@ -82,6 +87,24 @@ describe('D1 identity self-service routes', () => {
     mocks.getDeviceProfile.mockResolvedValue(null);
     mocks.upsertDeviceProfile.mockResolvedValue(undefined);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('serves D1 audit events only to effective admins', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    mocks.listOperatorAuditEventsOnD1.mockResolvedValue([{
+      eventId: 'event-1', actorId: user.user_id, action: 'rbac.assign',
+      target: 'rbac.assignment', occurredAtUtc: '2026-12-23T08:00:00.000Z'
+    }]);
+    const response = await handleIdentity(request('/v1/audit/events?limit=25'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject([{ eventId: 'event-1', action: 'rbac.assign' }]);
+    expect(mocks.listOperatorAuditEventsOnD1).toHaveBeenCalledWith(db, 25);
+  });
+
+  it('denies audit reads to non-admin effective roles', async () => {
+    const response = await handleIdentity(request('/v1/audit/events'), db);
+    expect(response?.status).toBe(403);
+    expect(mocks.listOperatorAuditEventsOnD1).not.toHaveBeenCalled();
   });
 
   it('requires an interactive bearer session', async () => {
