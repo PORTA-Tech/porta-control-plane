@@ -59,6 +59,16 @@ describe('Cloudflare Worker entry point', () => {
     expect(await result.json()).toMatchObject({ error: 'Route not yet migrated' });
   });
 
+  it('serves the diagnostic agent presence list from D1', async () => {
+    const result = await worker.fetch(
+      new Request('https://staging.example/api/agent/presence'),
+      { DB: makeDb(null) }
+    );
+    expect(result.status).toBe(200);
+    await expect(result.json()).resolves.toEqual([]);
+    expect(result.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('returns 503 rather than leaking a database error', async () => {
     const db: D1Database = {
       prepare: () => {
