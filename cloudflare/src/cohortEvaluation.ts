@@ -116,7 +116,7 @@ async function resolveEvent(db:D1Database,actor:string,now:string,cohort:CohortI
  const e=mapEvent({...found,state:'resolved',last_seen_at:now,resolved_at:now});
  await appendOperatorAuditEventOnD1(db,actor,'cohort.regression_resolved','cohort_evaluator',{cohortId:e.cohort_id,baselineCohortId:baseline,metric,delta:e.delta,threshold:e.threshold,severity:e.severity,confidence:e.confidence,window:w,correlationId:e.correlation_id});
 }
-export async function evaluateCohortsOnD1(db:D1Database,input:{window?:string;baselineCohortId?:string;actorId?:string},env:Record<string,unknown>,nowMs=Date.now()):Promise<CohortEvaluationViewOnD1>{
+async function evaluateCohortsUnlocked(db:D1Database,input:{window?:string;baselineCohortId?:string;actorId?:string},env:Record<string,unknown>,nowMs=Date.now()):Promise<CohortEvaluationViewOnD1>{
  const now=new Date(nowMs).toISOString(),actor=input.actorId??'system',w=parseWindow(input.window),baseline=parseBaseline(input.baselineCohortId);
  const thresholds={p99_latency_delta_ms:setting(env,'COHORT_TRIGGER_DELTA_P99_MS',20),error_rate_delta_pct:setting(env,'COHORT_TRIGGER_DELTA_ERROR_RATE_PCT',.5),degradation_rate_delta_pct:setting(env,'COHORT_TRIGGER_DELTA_DEGRADATION_PCT',1)};
  const rows=await aggregateRows(db,env,nowMs);await appendTrend(db,rows,nowMs);
@@ -144,4 +144,15 @@ export async function evaluateCohortsOnD1(db:D1Database,input:{window?:string;ba
  const recent=(recentResult.results??[]).map(mapEvent);
  return {generated_at:now,source:'cohort_evaluation_engine',baseline_cohort_id:base.cohort_id,window:w,thresholds,rows,
   active_events:unique.sort((a,b)=>Date.parse(b.last_seen_at)-Date.parse(a.last_seen_at)),recent_events:recent};
+}
+
+export async function evaluateCohortsOnD1(
+ db:D1Database,input:{window?:string;baselineCohortId?:string;actorId?:string},env:Record<string,unknown>,nowMs=Date.now()
+):Promise<CohortEvaluationViewOnD1>{
+ const owner=crypto.randomUUID(),now=new Date(nowMs),lease=new Date(now.getTime()+120000).toISOString();
+ const acquired=await db.prepare("UPDATE cohort_evaluation_lock SET owner_token=?,lease_until_utc=? WHERE lock_id='cohort-evaluation' AND (owner_token IS NULL OR lease_until_utc IS NULL OR lease_until_utc<=?)")
+  .bind(owner,lease,now.toISOString()).run();
+ if((acquired.meta?.changes??0)!==1)throw new Error('Cohort evaluation is already running; retry shortly.');
+ try{return await evaluateCohortsUnlocked(db,input,env,nowMs);}
+ finally{await db.prepare("UPDATE cohort_evaluation_lock SET owner_token=NULL,lease_until_utc=NULL WHERE lock_id='cohort-evaluation' AND owner_token=?").bind(owner).run();}
 }
