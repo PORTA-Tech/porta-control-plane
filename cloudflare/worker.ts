@@ -48,7 +48,7 @@ export default {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
 
-    if (url.pathname === '/api/auth/login' && method === 'POST') {
+    if (url.pathname.startsWith('/api/auth/')) {
       try {
         const authResponse = await handleAuth(request, env);
         if (authResponse) return response(authResponse.body, authResponse.status, authResponse.headers);
