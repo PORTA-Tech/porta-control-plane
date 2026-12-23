@@ -169,6 +169,16 @@ const workerRoutePolicies: Array<{ method: string; path: RegExp; roles: WorkerOp
   { method:'GET',path:/^\/v1\/system\/health$/,roles:['viewer','developer','operator','admin','auditor'] },
   { method:'POST',path:/^\/v1\/system\/ui-metrics$/,roles:['viewer','developer','operator','admin','auditor'] }
 ];
+function auditActionForWorkerRoute(pathname: string): string {
+  const known: Record<string, string> = {
+    '/v1/rbac/assign': 'rbac.assign', '/v1/rbac/revoke': 'rbac.revoke',
+    '/v1/config/submit': 'config.submit',
+    '/v1/security/sensitive-policy/update': 'security.sensitive_policy.update',
+    '/v1/rollout/promote': 'rollout.promote', '/v1/rollout/halt': 'rollout.halt',
+    '/v1/rollout/rollback': 'rollout.rollback'
+  };
+  return known[pathname] ?? pathname.replace(/^\/v1\//, '').replaceAll('/', '.');
+}
 function resolveWorkerRoutePolicy(method: string, pathname: string) {
   return workerRoutePolicies.find(policy => policy.method === method && policy.path.test(pathname));
 }
@@ -225,7 +235,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
   };
   const policy = resolveWorkerRoutePolicy(method, url.pathname);
   if (!policy) {
-    await recordOperatorAccessDenial(db, user.user_id, effectiveRole, method + ' ' + url.pathname, 'role_denied');
+    await recordOperatorAccessDenial(db, user.user_id, effectiveRole, auditActionForWorkerRoute(url.pathname), 'role_denied');
     return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole,
       message: 'You do not have permission to execute this action.' }, 403);
   }
@@ -235,7 +245,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { PO
       message: 'You do not have permission to execute this action.' }, 403);
   }
   if (policy.requiresRecentReauth && authMode === 'session' && !requiresRecentReauth()) {
-    await recordOperatorAccessDenial(db, user.user_id, effectiveRole, method + ' ' + url.pathname, 'reauth_required');
+    await recordOperatorAccessDenial(db, user.user_id, effectiveRole, auditActionForWorkerRoute(url.pathname), 'reauth_required');
     return json({ error_code: 'REAUTH_REQUIRED', required_role: policy.roles[0], user_role: effectiveRole,
       message: 'Re-authentication is required for this sensitive action.' }, 403);
   }
