@@ -37,7 +37,7 @@ export async function verifyPasswordScryptV1(passwordHash: string, password: str
 
   const salt = Buffer.from(saltHex, 'hex');
   const expected = Buffer.from(derivedHex, 'hex');
-  const actual = await scryptAsync(password, salt, KEY_BYTES, SCRYPT_OPTIONS) as Buffer;
+  const actual = await deriveScryptKey(password, salt);
   if (actual.length !== expected.length) return false;
   return timingSafeEqual(actual, expected);
 }
