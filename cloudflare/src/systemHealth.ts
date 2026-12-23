@@ -433,7 +433,7 @@ async function evaluateSystemHealthUnlockedOnD1(db: D1Database, env: Record<stri
     db.prepare('SELECT timestamp_ms,render_latency_ms_p95,chart_render_failures,refresh_total,refresh_failed,last_refresh_duration_ms,data_coverage_pct,memory_usage_mb FROM system_ui_samples WHERE timestamp_ms>=? ORDER BY timestamp_ms').bind(Date.now() - MAX_AGE_MS).all<UiMetricSample>(),
     db.prepare('SELECT timestamp_ms,type FROM system_stream_transitions WHERE timestamp_ms>=? ORDER BY timestamp_ms').bind(Date.now() - MAX_AGE_MS).all<StreamTransition>(),
     db.prepare('SELECT timestamp_ms,age_seconds FROM system_stream_age_samples WHERE timestamp_ms>=? ORDER BY timestamp_ms').bind(Date.now() - MAX_AGE_MS).all<StreamAgeSample>(),
-    db.prepare(\"SELECT last_state FROM system_stream_state WHERE state_id='current'\").first<{last_state:StreamState}>()
+    db.prepare(`SELECT last_state FROM system_stream_state WHERE state_id='current'`).first<{last_state:StreamState}>()
   ]);
   apiSamples = apiRows.results ?? []; uiSamples = uiRows.results ?? [];
   streamTransitions = transitionRows.results ?? []; streamAgeSamples = ageRows.results ?? [];
