@@ -13,6 +13,7 @@ import type { D1Database } from './sentReports.js';
 import { hashPasswordScryptV1 } from './passwords.js';
 import { consumePasswordResetCode, consumeSignupCode, createAccessCode, listActiveAccessCodes } from './authAccessCodes.js';
 import { appendGrowthEventOnD1 } from './growthEvents.js';
+import { resolveAssignedRoleForUserOnD1 } from './rbacStore.js';
 
 interface AuthEnv {
   DB: D1Database;
@@ -99,6 +100,14 @@ function sessionUser(session: {
   };
 }
 
+async function sessionUserWithEffectiveRole(db: D1Database, session: {
+  account_id: string; user_id: string; role: AuthRole; display_name: string;
+  avatar_url?: string; auth_provider?: AuthProvider | null;
+}) {
+  const role = await resolveAssignedRoleForUserOnD1(db, session.user_id, session.role);
+  return { ...sessionUser(session), role };
+}
+
 function bearerToken(request: Request): string | null {
   const header = request.headers.get('authorization') ?? '';
   const match = /^Bearer\s+(.+)$/i.exec(header);
@@ -180,7 +189,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
     return json({
       access_token: pair.accessToken, token_type: 'Bearer',
       refresh_token: pair.refreshToken, refresh_expires_at_utc: pair.refreshExpiry,
-      user: sessionUser(pair.access), session_expires_at_utc: pair.access.expires_at_utc,
+      user: await sessionUserWithEffectiveRole(env.DB, pair.access), session_expires_at_utc: pair.access.expires_at_utc,
       reauth_expires_at_utc: pair.access.reauth_expires_at_utc
     });
   }
@@ -489,7 +498,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
       : session;
     if (!currentSession) return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
     return json({
-      ...sessionUser(currentSession), issued_at_utc: currentSession.issued_at_utc,
+      ...(await sessionUserWithEffectiveRole(env.DB, currentSession)), issued_at_utc: currentSession.issued_at_utc,
       session_expires_at_utc: currentSession.expires_at_utc,
       reauth_expires_at_utc: currentSession.reauth_expires_at_utc
     });
@@ -586,14 +595,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
       refresh_token: refreshToken,
       refresh_expires_at_utc: refreshExpiry
     } : {}),
-    user: {
-      account_id: accountId,
-      user_id: user.user_id,
-      role: user.role,
-      display_name: user.display_name,
-      avatar_url: user.avatar_url ?? null,
-      auth_provider: user.auth_provider ?? null
-    },
+    user: await sessionUserWithEffectiveRole(env.DB, access),
     session_expires_at_utc: access.expires_at_utc,
     reauth_expires_at_utc: access.reauth_expires_at_utc
   });
