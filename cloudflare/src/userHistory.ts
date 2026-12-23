@@ -85,3 +85,21 @@ export async function recomputeUserHistoryOnD1(db:D1Database,accountId:string):P
  h.weakHour,h.strongWindowStart,h.strongWindowEnd,h.avgFocusEpisodeDurMin,h.updatedAtUtc).run();
  return h;
 }
+
+export async function getUserContextOnD1(db:D1Database,accountId:string):Promise<{
+ firstName:string|null;weakHour:number|null;avgStreakMin:number|null;
+ strongWindowStart:number|null;strongWindowEnd:number|null;daysOfData:number;
+}>{
+ const [profile,history]=await Promise.all([
+  db.prepare('SELECT payload_json FROM accounts WHERE account_id = ? LIMIT 1').bind(accountId).first<{payload_json:string}>(),
+  db.prepare('SELECT weak_hour,avg_streak_min,strong_window_start,strong_window_end,days_of_data FROM user_history WHERE account_id = ? LIMIT 1').bind(accountId).first<{
+   weak_hour:number|null;avg_streak_min:number;strong_window_start:number|null;strong_window_end:number|null;days_of_data:number;
+  }>()
+ ]);
+ let firstName:string|null=null;
+ if(profile?.payload_json){try{const p=JSON.parse(profile.payload_json) as Record<string,unknown>;firstName=typeof p.firstName==='string'?p.firstName:null;}catch{/* malformed legacy payload */}}
+ return {firstName,weakHour:history?.weak_hour??null,
+  avgStreakMin:history&&history.avg_streak_min>0?Math.round(history.avg_streak_min):null,
+  strongWindowStart:history?.strong_window_start??null,strongWindowEnd:history?.strong_window_end??null,
+  daysOfData:history?.days_of_data??0};
+}
