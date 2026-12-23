@@ -23,7 +23,7 @@ import { resolveAssignedRoleForUserOnD1 } from './src/rbacStore.js';
 import { evaluateSLOGatesOnD1, type SLOMetricsOnD1 } from './src/sloEvaluator.js';
 import { evaluateCohortsOnD1 } from './src/cohortEvaluation.js';
 import { evaluateExperimentOnD1, listExperimentEventsOnD1, stopExperimentOnD1 } from './src/experimentEvaluation.js';
-import { evaluateSystemHealthOnD1, recordSystemUiHealthSampleOnD1 } from './src/systemHealth.js';
+import { evaluateSystemHealthOnD1, recordSystemApiRequestOnD1, recordSystemUiHealthSampleOnD1 } from './src/systemHealth.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
@@ -114,8 +114,7 @@ function notFound(): Response {
   );
 }
 
-export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+async function handleWorkerRequest(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const method = request.method.toUpperCase();
     const weeklyDigestResponse = await handleWeeklyDigest(request, env);
@@ -722,6 +721,27 @@ export default {
       'Cache-Control': 'no-store',
       'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
     });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const startedAt = Date.now();
+    let result: Response;
+    try {
+      result = await handleWorkerRequest(request, env);
+    } catch {
+      result = response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+    }
+    try {
+      const url = new URL(request.url);
+      await recordSystemApiRequestOnD1(env.DB, {
+        method: request.method.toUpperCase(), path: url.pathname,
+        status: result.status, duration_ms: Date.now() - startedAt
+      });
+    } catch { /* health telemetry must not change the API response */ }
+    return result;
   },
   async scheduled(controller: { cron: string }, env: Env, ctx: { waitUntil(promise: Promise<unknown>): void }): Promise<void> {
     if (env.ANTHROPIC_API_KEY) ctx.waitUntil(runAppCategoryCategorizationOnD1(env.DB, env.ANTHROPIC_API_KEY));
