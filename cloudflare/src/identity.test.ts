@@ -226,7 +226,7 @@ describe('D1 identity self-service routes', () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
     const controls = await handleIdentity(request('/v1/adapter/controls'), db, {});
     expect(controls?.status).toBe(200);
-    await expect(controls?.json()).resolves.toMatchObject({ feature_adapter_enabled: false, promotion_stage: undefined });
+    await expect(controls?.json()).resolves.toMatchObject({ feature_adapter_enabled: false, rollout_state: 'IDLE' });
     const disabled = await handleIdentity(request('/v1/adapter/controls', 'POST', {
       feature_adapter_enabled: true, allowed_cohorts: ['canary-1'], rate_limit: 100,
       circuit_breaker_threshold: 5, schema_version: '1.0.0'
