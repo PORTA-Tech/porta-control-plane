@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** Offline fixture test for export verification and D1 import generation. */
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, generateKeyPairSync, sign as signPayload } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -21,15 +21,29 @@ for (const [table, rows] of Object.entries(tables)) {
   await writeFile(path.join(snapshot, `${table}.jsonl`), jsonl);
   tableManifest[table] = { present: true, rowCount: rows.length, columns: Object.keys(rows[0]), primaryKey: [table === 'accounts' ? 'account_id' : 'report_id'], sha256: hash(jsonl) };
 }
-const trace = { trace_id: 'trace-test', correlation_id: 'corr-test', timestamp: '2026-01-01T00:00:00.000Z', policy_id: 'policy-test', state_version: 1, target_service: 'svc', metrics_snapshot: { cpu: 90 }, condition_result: true, action_decision: 'intervene', action_parameters: { scale: 2 }, confidence_score: 0.9, triggered_by: 'fixture', signature: { algorithm: 'Ed25519', key_id: 'fixture', signature: 'not-a-real-signature' } };
-const command = { command_id: 'cmd-test', policy_id: 'policy-test', target_service: 'svc', action: 'scale_horizontal', parameters: { replicas: 2 }, issued_at: '2026-01-01T00:00:00.000Z', expires_at: '2026-01-01T00:05:00.000Z', state_version: 1, signature_input_hash: 'abc', signature: { algorithm: 'Ed25519', key_id: 'fixture', signature: 'fixture' } };
+const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+const canonicalize = value => {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalize).join(',')}]`;
+  return `{${Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => `${JSON.stringify(key)}:${canonicalize(item)}`).join(',')}}`;
+};
+const sign = payload => {
+  const digest = hash(canonicalize(payload));
+  return { digest, signature: signPayload(null, Buffer.from(digest, 'utf8'), privateKey).toString('base64') };
+};
+const tracePayload = { trace_id: 'trace-test', correlation_id: 'corr-test', timestamp: '2026-01-01T00:00:00.000Z', policy_id: 'policy-test', state_version: 1, target_service: 'svc', metrics_snapshot: { cpu: 90 }, condition_result: true, action_decision: 'intervene', action_parameters: { scale: 2 }, confidence_score: 0.9, triggered_by: 'fixture' };
+const traceSigned = sign(tracePayload);
+const trace = { ...tracePayload, signature: { algorithm: 'Ed25519', key_id: 'cp-root-key-01', signature: traceSigned.signature } };
+const commandBase = { command_id: 'cmd-test', policy_id: 'policy-test', target_service: 'svc', action: 'scale_horizontal', parameters: { replicas: 2 }, issued_at: '2026-01-01T00:00:00.000Z', expires_at: '2026-01-01T00:05:00.000Z', state_version: 1 };
+const commandSigned = sign(commandBase);
+const command = { ...commandBase, signature_input_hash: commandSigned.digest, signature: { algorithm: 'Ed25519', key_id: 'cp-root-key-01', signature: commandSigned.signature } };
 const fixtureFiles = {
   '.data/audit-decision-traces.ndjson': JSON.stringify(trace) + '\n',
   '.data/signed-intervention-commands.ndjson': JSON.stringify(command) + '\n',
   '.data/audit-observability-metrics.json': JSON.stringify([{ metric_name: 'audit_traces_written_total', value: 1, labels: { target_service: 'svc' } }]),
   '.data/audit-alerts.ndjson': JSON.stringify({ alert_id: 'alert-test', alert_type: 'latency_breach', severity: 'warning', status: 'active', first_seen_at: '2026-01-01T00:00:00.000Z', last_seen_at: '2026-01-01T00:00:00.000Z', target_service: 'svc', correlation_id: 'corr-test', threshold: '2s', reason: 'fixture' }) + '\n',
   '.data/policy-engine-state.json': JSON.stringify({ version: 1 }),
-  'signer-public.pem': 'PUBLIC TEST KEY ONLY'
+  'signer-public.pem': publicKey.export({ type: 'spki', format: 'pem' }).toString()
 };
 const fileManifest = {};
 for (const [relative, content] of Object.entries(fixtureFiles)) {
