@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -34,6 +34,17 @@ describe('D1 operator audit and outbox', () => {
     expect(statement.bind).toHaveBeenCalledWith(1);
     expect(all).toHaveBeenCalledTimes(2);
   });
+  it('returns a fail-closed mismatch when a decision trace is missing', async () => {
+    const { db, all } = database();
+    all.mockResolvedValue({ results: [] });
+    await expect(listDecisionTracesOnD1(db, 50)).resolves.toEqual([]);
+    await expect(verifyDecisionTraceOnD1(db, 'missing-trace', '')).resolves.toEqual({
+      trace_id: 'missing-trace', result: 'mismatch',
+      differences: [{ field_name: 'trace_id', expected_value: 'existing_trace', actual_value: 'missing' }],
+      signature_verification: 'invalid'
+    });
+  });
+
   it('reads D1 audit alert history and resolves an active alert by appending history', async () => {
     const { db, all, run } = database();
     all.mockResolvedValue({ results: [{
