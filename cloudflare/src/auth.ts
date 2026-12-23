@@ -8,7 +8,7 @@ import {
   updateAuthSessionRecord
 } from './authSessions.js';
 import { createAuthUserRecord, findAuthUserRecordByUserId, updateAuthUserPasswordRecord, updateAuthUserRecord, verifyAuthUserPasswordOnD1 } from './authUsers.js';
-import { getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
+import { ensureAuthAccountIdentity, getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
 import type { D1Database } from './sentReports.js';
 import { hashPasswordScryptV1 } from './passwords.js';
 import { consumePasswordResetCode, consumeSignupCode, createAccessCode, listActiveAccessCodes } from './authAccessCodes.js';
@@ -247,10 +247,12 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
       created_at: now, updated_at: now
     });
     if (!created) return json({ error_code: 'USER_CREATE_FAILED', message: 'User could not be created.' }, 400);
-    await upsertAccount(env.DB, {
-      accountId, primaryEmail: userId, displayName, emailVerified: false, status: 'active',
-      authProvider: 'local', lastLoginAt: null, createdAt: now, updatedAt: now
-    });
+    const accountProfile = {
+      accountId, primaryEmail: userId, displayName, emailVerified: false, status: 'active' as const,
+      authProvider: 'local' as const, lastLoginAt: null, createdAt: now, updatedAt: now
+    };
+    await upsertAccount(env.DB, accountProfile);
+    await ensureAuthAccountIdentity(env.DB, created, accountProfile);
     return json({ ok: true, user: {
       account_id: accountId, user_id: created.user_id, role: created.role,
       display_name: created.display_name, auth_provider: created.auth_provider ?? null
@@ -505,6 +507,7 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
   if (!accountProfile || accountProfile.status !== 'active') {
     return json({ error_code: 'ACCOUNT_DISABLED', message: 'This account is not active.' }, 403);
   }
+  await ensureAuthAccountIdentity(env.DB, user, accountProfile);
   const now = new Date();
   await updateAuthUserRecord(env.DB, {
     user_id: user.user_id, last_login_at: now.toISOString(), updated_at: now.toISOString()
