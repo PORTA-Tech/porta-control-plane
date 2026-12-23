@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1, applySignedConfigOnD1, getRolloutRuntimeStateOnD1, transitionRolloutStateOnD1, listRolloutTransitionsOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1, applySignedConfigOnD1, getRolloutRuntimeStateOnD1, transitionRolloutStateOnD1, listRolloutTransitionsOnD1, readRolloutValidationReportOnD1, upsertRolloutValidationReportOnD1, RolloutValidationErrorOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -46,6 +46,22 @@ describe('D1 operator audit and outbox', () => {
     await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: true });
     all.mockResolvedValue({ results: [{ record_json: JSON.stringify({ ...unsigned, hash: 'tampered' }) }] });
     await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: false, index: 0, reason: 'hash_mismatch' });
+  });
+
+  it('validates and persists rollout validation gate reports in D1', async () => {
+    const { db, run, batch } = database();
+    const input = {
+      suiteName: 'smoke', machineId: 'machine-1', deviceId: null, accountId: 'account-1',
+      orgId: null, generatedAtUtc: '2026-12-23T08:00:00.000Z',
+      gates: [{ gateId: 'api', name: 'API', success: true, detail: 'healthy', checkedAtUtc: '2026-12-23T08:00:00.000Z' }]
+    };
+    const report = await upsertRolloutValidationReportOnD1(db, input, 'operator-1');
+    expect(report).toMatchObject({ suiteName: 'smoke', machineId: 'machine-1', passed: true, gates: [{ gateId: 'api' }] });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledTimes(1);
+    await expect(readRolloutValidationReportOnD1(db)).resolves.toBeNull();
+    await expect(upsertRolloutValidationReportOnD1(db, { ...input, passed: false }, 'operator-1'))
+      .rejects.toBeInstanceOf(RolloutValidationErrorOnD1);
   });
 
   it('transitions rollout state in D1 and appends the operator audit event', async () => {
