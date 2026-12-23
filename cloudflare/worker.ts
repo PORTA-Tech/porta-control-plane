@@ -74,7 +74,7 @@ function response(body: BodyInit | null, status: number, headers: HeadersInit = 
   return new Response(body, { status, headers: result });
 }
 
-async function authorizeOperator(request: Request, env: Env, allowedRoles: string[]): Promise<string | null> {
+export async function authorizeOperator(request: Request, env: Env, allowedRoles: string[]): Promise<string | null> {
   const authorization = request.headers.get('authorization') ?? '';
   const bearer = /^Bearer\s+(.+)$/i.exec(authorization)?.[1]?.trim();
   if (bearer) {
