@@ -46,6 +46,12 @@ def parse_ddl(source: str):
             if name.upper() not in {"PRIMARY", "FOREIGN", "UNIQUE", "CHECK", "CONSTRAINT"}:
                 columns.add(name)
         parsed[table_name] = columns
+    for table_name, column_name in re.findall(
+        r"ALTER TABLE\\s+([a-z_][a-z0-9_]*)[\\s\\S]*?ADD COLUMN(?: IF NOT EXISTS)?\\s+([a-z_][a-z0-9_]*)",
+        source,
+        re.IGNORECASE,
+    ):
+        parsed.setdefault(table_name.lower(), set()).add(column_name.lower())
     indexes = set(re.findall(
         r"CREATE INDEX IF NOT EXISTS\s+([a-z_][a-z0-9_]*)",
         source,
