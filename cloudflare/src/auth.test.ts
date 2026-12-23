@@ -203,6 +203,7 @@ describe('D1 login route', () => {
       reauth_expires_at_utc: '2099-01-01T00:00:00.000Z',
       created_at_utc: '2026-12-23T08:00:00.000Z', updated_at_utc: '2026-12-23T08:00:00.000Z'
     });
+    mocks.updateAuthUserRecord.mockResolvedValueOnce({ ...user, display_name: 'New Name', avatar_url: 'https://example.com/avatar.png' });
     mocks.getAccount.mockResolvedValue({
       accountId: 'account-123', primaryEmail: user.user_id, displayName: 'Person',
       emailVerified: true, status: 'active', authProvider: 'local',
