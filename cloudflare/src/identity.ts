@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -66,13 +66,39 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/security/device-credential-issuances' && method === 'GET') {
+    if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    const deviceId = url.searchParams.get('deviceId')?.trim() || null;
+    const rawLimit = Number(url.searchParams.get('limit') ?? 200);
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(1000, Math.trunc(rawLimit) || 200)) : 200;
+    return json(await listRecentDeviceCredentialIssuancesOnD1(db, deviceId, limit));
+  }
+  if (url.pathname === '/v1/security/events' && method === 'GET') {
+    if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    const rawWindow = url.searchParams.get('window');
+    const window = rawWindow === '15m' || rawWindow === '24h' ? rawWindow : '1h';
+    return json(await listSecurityEventsOnD1(db, window));
+  }
   if (url.pathname === '/v1/security/roles' && method === 'GET') {
     if (effectiveRole === 'agent') return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
     return json(listSecurityRolesOnD1());
   }
   if (url.pathname === '/v1/security/permissions-matrix' && method === 'GET') {
     if (effectiveRole === 'agent') return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
-    return json(readSecurityPermissionsMatrixOnD1());
+    const matrix = readSecurityPermissionsMatrixOnD1();
+    if (effectiveRole === 'admin' || effectiveRole === 'auditor') {
+      return json({ ...matrix, visibility: 'full', scoped_role: null });
+    }
+    const scoped = matrix.rows.find(row => row.role === effectiveRole);
+    return json({
+      rows: scoped ? [{ ...scoped, sensitive_actions: [] }] : [],
+      source: matrix.source, updated_at_utc: matrix.updated_at_utc,
+      visibility: 'restricted', scoped_role: effectiveRole
+    });
   }
   if (url.pathname === '/v1/rbac/effective-permissions' && method === 'GET') {
     const requested = url.searchParams.get('user_id')?.trim() || user.user_id;
