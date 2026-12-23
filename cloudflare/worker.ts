@@ -7,6 +7,7 @@ import { requireDeviceAuth, attachDeviceIdentity } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
 import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } from './src/machineSummaries.js';
 import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
+import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
 
 interface Env {
   DB: D1Database;
@@ -161,6 +162,39 @@ export default {
     }
 
 
+
+
+    if (method === 'POST' && url.pathname === '/api/agent/daily-stats') {
+      const auth = await requireDeviceAuth(env.DB, request, env);
+      if (!auth.allowed) return response(JSON.stringify(auth.body), auth.status, {
+        'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+      });
+      let payload: unknown;
+      try { payload = await request.json(); } catch { payload = null; }
+      const body = payload && typeof payload === 'object' && !Array.isArray(payload)
+        ? payload as Record<string, unknown> : {};
+      const accountId = typeof body.accountId === 'string' ? body.accountId.trim() : '';
+      if (!accountId) return response(JSON.stringify({error:'accountId is required'}),400,{
+        'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+      });
+      const dateLocal = typeof body.dateLocal === 'string' ? body.dateLocal.trim() : '';
+      if (!dateLocal) return response(JSON.stringify({error:'dateLocal is required'}),400,{
+        'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+      });
+      try {
+        const saved = await upsertDailyStatsOnD1(env.DB,accountId,body);
+        if (!saved) return response(JSON.stringify({error:'dateLocal is invalid'}),400,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+        return response(JSON.stringify({accepted:true}),202,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({error:'internal error'}),500,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      }
+    }
 
     if (method === 'POST' && url.pathname === '/api/agent/heartbeat') {
       let payload: unknown;
