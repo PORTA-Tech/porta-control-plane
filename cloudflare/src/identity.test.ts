@@ -28,7 +28,7 @@ const mocks = vi.hoisted(() => ({
   findAuthSessionRecordByToken: vi.fn(), listMachineSummariesOnD1: vi.fn(), listPresenceOnD1: vi.fn(),
   listJoinedMachineSummariesOnD1: vi.fn(), getJoinedMachineSummaryOnD1: vi.fn(),
   listJoinedMachineActionEventsForMachineOnD1: vi.fn(), listRecentJoinedMachineActionEventsOnD1: vi.fn(),
-  listUptimeSamplesOnD1: vi.fn(), listDailyStatsForAccountOnD1: vi.fn(),
+  listUptimeSamplesOnD1: vi.fn(), listDailyStatsForAccountOnD1: vi.fn(), listDigestLogEntriesOnD1: vi.fn(),
   listSecurityRolesOnD1: vi.fn(), readSecurityPermissionsMatrixOnD1: vi.fn(), readPermissionsForRoleOnD1: vi.fn()
 }));
 
@@ -93,6 +93,7 @@ vi.mock('./agentPresence.js', () => ({ listPresenceOnD1: mocks.listPresenceOnD1 
 vi.mock('./fleetReadModels.js', () => ({ listJoinedMachineSummariesOnD1: mocks.listJoinedMachineSummariesOnD1, getJoinedMachineSummaryOnD1: mocks.getJoinedMachineSummaryOnD1, listJoinedMachineActionEventsForMachineOnD1: mocks.listJoinedMachineActionEventsForMachineOnD1, listRecentJoinedMachineActionEventsOnD1: mocks.listRecentJoinedMachineActionEventsOnD1 }));
 vi.mock('./machineUptime.js', () => ({ listUptimeSamplesOnD1: mocks.listUptimeSamplesOnD1 }));
 vi.mock('./dailyStats.js', () => ({ listDailyStatsForAccountOnD1: mocks.listDailyStatsForAccountOnD1 }));
+vi.mock('./digestLogs.js', () => ({ listDigestLogEntriesOnD1: mocks.listDigestLogEntriesOnD1 }));
 vi.mock('./securityPermissions.js', () => ({
   listSecurityRolesOnD1: mocks.listSecurityRolesOnD1,
   readSecurityPermissionsMatrixOnD1: mocks.readSecurityPermissionsMatrixOnD1,
@@ -165,6 +166,7 @@ describe('D1 identity self-service routes', () => {
     mocks.listRecentJoinedMachineActionEventsOnD1.mockResolvedValue([]);
     mocks.listUptimeSamplesOnD1.mockResolvedValue([]);
     mocks.listDailyStatsForAccountOnD1.mockResolvedValue([]);
+    mocks.listDigestLogEntriesOnD1.mockResolvedValue([]);
     mocks.listSecurityRolesOnD1.mockReturnValue([{ role: 'viewer' }]);
     mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({ rows: [] });
     mocks.readPermissionsForRoleOnD1.mockReturnValue(['read']);
@@ -206,6 +208,15 @@ describe('D1 identity self-service routes', () => {
     const detail = await handleIdentity(request('/v1/machines/machine-1'), db);
     expect(detail?.status).toBe(200);
     expect(mocks.getJoinedMachineSummaryOnD1).toHaveBeenCalledWith(db, 'machine-1');
+  });
+
+  it('serves the D1 digest log to viewer roles', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.listDigestLogEntriesOnD1.mockResolvedValue([{ machineId: 'machine-1', dateLocal: '2026-12-22', fired: true }]);
+    const response = await handleIdentity(request('/v1/digest/log?limit=20'), db);
+    expect(response?.status).toBe(200);
+    expect(mocks.listDigestLogEntriesOnD1).toHaveBeenCalledWith(db, 20);
+    await expect(response?.json()).resolves.toMatchObject([{ machineId: 'machine-1', fired: true }]);
   });
 
   it('serves D1 machine action, recent action, uptime and daily-stat reads', async () => {
