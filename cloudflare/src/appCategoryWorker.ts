@@ -1,7 +1,7 @@
 import type { D1Database } from './sentReports.js';
 import { APP_CATEGORY_NAMES, listPendingCategories, upsertResolvedCategories, type AppCategoryName } from './appCategoryLabelStore.js';
 const MODEL='claude-haiku-4-5-20251001',BATCH=50,DAILY_CAP=200;
-function parseReply(text:string,requested:string[]):Record<string,AppCategoryName>{
+export function parseCategoryReply(text:string,requested:string[]):Record<string,AppCategoryName>{
  const start=text.indexOf('{'),end=text.lastIndexOf('}'),out:Record<string,AppCategoryName>={};
  if(start<0||end<=start)return out;let parsed:unknown;
  try{parsed=JSON.parse(text.slice(start,end+1));}catch{return out;}
@@ -40,7 +40,7 @@ export async function runAppCategoryCategorizationOnD1(db:D1Database,apiKey:stri
   if(!response.ok)return 0;
   const body=await response.json() as {content?:Array<{type?:string;text?:string}>};
   const text=body.content?.find(x=>x.type==='text'&&typeof x.text==='string')?.text??'';
-  const mappings=parseReply(text,pending);
+  const mappings=parseCategoryReply(text,pending);
   const resolved=Object.entries(mappings).map(([token,category])=>({token,category,source:'llm' as const,modelVer:MODEL}));
   if(resolved.length)await upsertResolvedCategories(db,resolved);
   return resolved.length;
