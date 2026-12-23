@@ -23,7 +23,7 @@
     {
       "binding": "DB",
       "database_name": "reporta-control-plane-staging",
-      "database_id": "REPLACE_WITH_D1_DATABASE_ID",
+      "database_id": "4be4bfa2-92d7-45bf-979b-9c4f41d10f8a",
       "migrations_dir": "migrations"
     }
   ],
