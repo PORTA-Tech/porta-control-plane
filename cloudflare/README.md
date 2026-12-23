@@ -51,23 +51,21 @@ This inventory is not a claim that the application has already been ported or de
 
 ## Staging Worker scaffold (not production-ready)
 
-The branch now contains:
-
-- `worker.ts`: Cloudflare Fetch API entry point.
-- `wrangler.jsonc`: staging Worker configuration with a D1 binding placeholder.
-- `src/sentReports.ts`: D1 report-store operations.
-- `src/sentReports.test.ts` and `src/worker.test.ts`: Vitest coverage for report idempotency, ownership, public-link rules, response headers, and fail-closed routing.
-
-The Worker currently implements only:
+The branch contains a Fetch API Worker, a D1 schema migration, D1 data-access modules, and a dedicated GitHub Actions validation workflow. The Worker currently exposes:
 
 - `GET /health`
-- `GET /r/:token`
+- `GET /r/:token` for sent reports
+- `POST /api/device/register`
+- `POST /api/device/link-account`
+- `POST /api/device/unlink-account`
+- `POST /api/device/issue-credential`
+- `/api/reports/*` for sender lookup, summary, preview, send, and deletion
 
-Every other path returns HTTP 501. This is intentional: do not route production traffic to this Worker until all required routes and authentication paths have been ported and tested.
+Unported endpoints fail closed with HTTP 501. This list is a partial migration, not route parity with Express. Authentication login, registration, refresh, password reset, profile management, and other existing controller groups are not yet exposed by the Worker.
 
-Before a staging deployment, create a D1 database and replace `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.jsonc`. Apply the migration from the `cloudflare` directory using Wrangler. No Cloudflare secrets are needed for these two read-only routes. Do not import production data yet.
+The Wrangler configuration is strict JSON stored with a `.jsonc` extension and is validated in CI. Before a staging deployment, create a D1 database and replace `REPLACE_WITH_D1_DATABASE_ID` in `wrangler.jsonc`; then apply the migration using Wrangler. Configure staging-only secrets before testing email or AI summarization. Do not import production data or route production traffic yet.
 
-Tests have been authored but have not been executed in this environment. The root TypeScript build does not currently include the `cloudflare/` directory; configure a dedicated Cloudflare test/typecheck workflow before treating the scaffold as validated.
+The branch-specific workflow runs Cloudflare Vitest tests, TypeScript checking, SQLite schema validation, and Wrangler configuration JSON validation. A green workflow validates those checks only; it does not establish full route parity, successful Cloudflare deployment, or production readiness.
 
 
 ### Authentication persistence port (in progress)
