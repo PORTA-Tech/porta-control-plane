@@ -45,6 +45,7 @@ export async function handleReports(request:Request,env:Env):Promise<Response|nu
  if(!p.startsWith('/api/reports/'))return null;
  const auth=await requireDeviceAuth(env.DB,request,env);
  if(!auth.allowed)return json(auth.body,auth.status);
+ const identity=auth.identity;
  const accountIdFor=(b:Record<string,unknown>)=>str(b.accountId);
  if(method==='GET'&&p==='/api/reports/sender'){
   const accountId=str(u.searchParams.get('accountId'));if(!accountId)return json({success:false,reason:'account_id_required'},400);
