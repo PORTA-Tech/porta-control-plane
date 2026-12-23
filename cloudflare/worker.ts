@@ -472,8 +472,9 @@ export default {
       }
     }
 
-    const policyStateMatch = /^\\/v1\\/policy\\/state\\/([a-z0-9._-]+)\\/([a-z0-9._-]+)$/i.exec(url.pathname);
-    if (policyStateMatch && method === 'GET') {
+    const policyStateParts = url.pathname.split('/');
+    const policyStateMatch = policyStateParts.length === 6 && policyStateParts[1] === 'v1' && policyStateParts[2] === 'policy' && policyStateParts[3] === 'state' ? policyStateParts : null;
+    if (policyStateMatch && method === 'GET' && /^[a-z0-9._-]+$/i.test(policyStateMatch[4] ?? '') && /^[a-z0-9._-]+$/i.test(policyStateMatch[5] ?? '')) {
       const operatorKey = env.PORTA_OPERATOR_KEY ?? '';
       const suppliedKey = request.headers.get('x-operator-key') ?? '';
       const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
