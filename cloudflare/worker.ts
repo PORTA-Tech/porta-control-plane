@@ -30,6 +30,9 @@ interface Env {
   AUTH_REQUIRE_SIGNUP_CODE?: string;
   AUTH_ACCESS_CODE_TTL_MINUTES?: string;
   CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM?: string;
+  CONTROL_PLANE_PUBLIC_KEY_PEM?: string;
+  CONTROL_PLANE_TRUSTED_ISSUERS?: string;
+  CONTROL_PLANE_CLOCK_SKEW_MS?: string;
 }
 
 const SECURITY_HEADERS: Record<string, string> = {
