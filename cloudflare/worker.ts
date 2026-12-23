@@ -3,12 +3,12 @@ import { parseDeviceRegistrationRequest, registerDeviceOnD1, linkDeviceOnD1, unl
 import { handleReports } from './src/reports.js';
 import { handleAuth } from './src/auth.js';
 import { handleIdentity } from './src/identity.js';
-import { requireDeviceAuth, attachDeviceIdentity } from './src/deviceAuth.js';
+import { requireDeviceAuth, attachDeviceIdentity, allowDeviceAccountAccess } from './src/deviceAuth.js';
 import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
 import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } from './src/machineSummaries.js';
 import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
 import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
-import { recomputeUserHistoryOnD1 } from './src/userHistory.js';
+import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.js';
 
 interface Env {
   DB: D1Database;
@@ -164,6 +164,28 @@ export default {
 
 
 
+
+
+    if (method === 'GET' && url.pathname === '/api/agent/user-context') {
+      try {
+        const identity = await attachDeviceIdentity(env.DB,request);
+        const accountId = url.searchParams.get('accountId')?.trim() ?? '';
+        if (!accountId) return response(JSON.stringify({error:'accountId required'}),400,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+        const access = await allowDeviceAccountAccess(env.DB,identity,accountId,env);
+        if (!access.allowed) return response(JSON.stringify({
+          error:'forbidden',error_code:'DEVICE_ACCOUNT_MISMATCH',
+          message:'This device is not linked to the requested account.'
+        }),403,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+        const context = await getUserContextOnD1(env.DB,accountId);
+        return response(JSON.stringify(context),200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});
+      } catch {
+        return response(JSON.stringify({error:'Service temporarily unavailable'}),503,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      }
+    }
 
     if (method === 'POST' && url.pathname === '/api/agent/daily-stats') {
       const auth = await requireDeviceAuth(env.DB, request, env);
