@@ -61,7 +61,7 @@ export async function handleWeeklyDigest(request:Request,env:Env):Promise<Respon
  const {subject,html}=buildWeeklyDigestEmail(payload,base+'/launch');
  const sent=await sendEmail(env,profile.primaryEmail,subject,html);
  const stamp=new Date().toISOString();
- await appendWeeklyDigestLogEntryOnD1(env.DB,{machineId,accountId,weekEndLocal:weekEnd,trackedSeconds:payload.trackedSeconds,fired:sent,failureReason:sent?null:'send_failed',sentAtUtc:stamp});
  await finishWeeklyDigestSendOnD1(env.DB,accountId,weekEnd,sent,sent?null:'send_failed');
+ await appendWeeklyDigestLogEntryOnD1(env.DB,{machineId,accountId,weekEndLocal:weekEnd,trackedSeconds:payload.trackedSeconds,fired:sent,failureReason:sent?null:'send_failed',sentAtUtc:stamp});
  return json({accepted:true,sent,...(!sent?{reason:'send_failed'}:{})});
 }
