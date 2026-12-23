@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   listRecentDeviceCredentialIssuancesOnD1: vi.fn(), listSecurityEventsOnD1: vi.fn(),
   readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
   readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
-  listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(),
+  listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -66,6 +66,7 @@ vi.mock('./operatorAuditStore.js', () => ({
   resolveAuditAlertOnD1: mocks.resolveAuditAlertOnD1,
   listDecisionTracesOnD1: mocks.listDecisionTracesOnD1,
   verifyDecisionTraceOnD1: mocks.verifyDecisionTraceOnD1,
+  readAuditMetricsOnD1: mocks.readAuditMetricsOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
@@ -115,6 +116,7 @@ describe('D1 identity self-service routes', () => {
     mocks.resolveAuditAlertOnD1.mockResolvedValue({ alert_id: 'alert123', status: 'resolved' });
     mocks.listDecisionTracesOnD1.mockResolvedValue([]);
     mocks.verifyDecisionTraceOnD1.mockResolvedValue({ trace_id: 'trace-1', result: 'match' });
+    mocks.readAuditMetricsOnD1.mockResolvedValue([]);
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
@@ -135,6 +137,13 @@ describe('D1 identity self-service routes', () => {
     mocks.getDeviceProfile.mockResolvedValue(null);
     mocks.upsertDeviceProfile.mockResolvedValue(undefined);
     mocks.updateAuthUserRecord.mockResolvedValue(user);
+  });
+
+  it('serves audit metrics to operator roles', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const response = await handleIdentity(request('/v1/audit/metrics'), db);
+    expect(response?.status).toBe(200);
+    expect(mocks.readAuditMetricsOnD1).toHaveBeenCalledWith(db);
   });
 
   it('reads decision traces and verifies replay only for permitted roles', async () => {
