@@ -25,6 +25,7 @@ import { evaluateCohortsOnD1 } from './src/cohortEvaluation.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
+  PORTA_OPERATOR_KEY_ROLE?: string;
   CONTROL_PLANE_SIGNING_PRIVATE_KEY_PEM?: string;
   CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED?: string;
   ROLLOUT_MIN_SAMPLE_MACHINES?: string;
@@ -90,7 +91,10 @@ async function authorizeOperator(request: Request, env: Env, allowedRoles: strin
   }
   const configuredKey = env.PORTA_OPERATOR_KEY ?? '';
   const suppliedKey = request.headers.get('x-operator-key') ?? '';
-  const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
+  // The shared key is a single configured identity, not permission to self-assign a
+  // role through x-operator-role. Default it to operator; higher privileges require
+  // a session whose effective role is resolved from D1 RBAC assignments.
+  const role = (env.PORTA_OPERATOR_KEY_ROLE ?? 'operator').toLowerCase();
   const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
   return !!configuredKey && suppliedKey === configuredKey && !!operatorId && allowedRoles.includes(role) ? operatorId : null;
 }
