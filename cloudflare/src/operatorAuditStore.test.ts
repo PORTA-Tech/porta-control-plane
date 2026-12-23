@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
-  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1 } from './operatorAuditStore.js';
+  markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
 
 function database() {
@@ -34,6 +34,34 @@ describe('D1 operator audit and outbox', () => {
     expect(statement.bind).toHaveBeenCalledWith(1);
     expect(all).toHaveBeenCalledTimes(2);
   });
+  it('reads credential issuance records without exposing credential hashes', async () => {
+    const { db, all } = database();
+    all.mockResolvedValue({ results: [{
+      issuance_id: 'issue-1', device_id: 'device-1', account_id: 'account-1',
+      issued_at_utc: '2026-12-23T08:00:00.000Z', source: 'account-session',
+      source_ip: '127.0.0.1', user_agent: 'test', replaced_existing: 1
+    }] });
+    await expect(listRecentDeviceCredentialIssuancesOnD1(db, 'device-1', 25)).resolves.toEqual([{
+      issuanceId: 'issue-1', deviceId: 'device-1', accountId: 'account-1',
+      issuedAtUtc: '2026-12-23T08:00:00.000Z', source: 'account-session',
+      sourceIp: '127.0.0.1', userAgent: 'test', replacedExisting: true
+    }]);
+  });
+
+  it('reads security events from the D1 operator audit stream', async () => {
+    const { db, all } = database();
+    all.mockResolvedValue({ results: [{
+      event_id: 'event-1', actor_id: 'admin@example.com', action: 'rbac.assign',
+      target: 'rbac.assignment', occurred_at_utc: new Date().toISOString(),
+      metadata_json: '{"result":"ALLOWED","scope":"fleet"}'
+    }] });
+    const events = await listSecurityEventsOnD1(db, '24h');
+    expect(events[0]).toMatchObject({
+      attempted_action: 'rbac.assign', result: 'ALLOWED', scope: 'fleet',
+      user_id: 'admin@example.com'
+    });
+  });
+
   it('dispatches pending outbox records idempotently through one D1 batch each', async () => {
     const { db, all, batch } = database();
     all.mockResolvedValue({ results: [{
