@@ -22,6 +22,7 @@ import { getAccount } from './src/identityStores.js';
 import { resolveAssignedRoleForUserOnD1 } from './src/rbacStore.js';
 import { evaluateSLOGatesOnD1, type SLOMetricsOnD1 } from './src/sloEvaluator.js';
 import { evaluateCohortsOnD1 } from './src/cohortEvaluation.js';
+import { evaluateExperimentOnD1, listExperimentEventsOnD1, stopExperimentOnD1 } from './src/experimentEvaluation.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
@@ -578,6 +579,74 @@ export default {
         });
       } catch {
         return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    if (url.pathname === '/v1/experiments/evaluate' && method === 'POST') {
+      let actorId: string | null = null;
+      try { actorId = await authorizeOperator(request, env, ['viewer', 'operator', 'admin']); } catch { actorId = null; }
+      if (!actorId) return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      let body: unknown;
+      try { body = await request.json(); } catch { body = null; }
+      const definition = body && typeof body === 'object' && !Array.isArray(body) ? body as import('./src/experimentEvaluation.js').ExperimentDefinitionInput : {};
+      try {
+        const result = await evaluateExperimentOnD1(env.DB, {
+          actorId, definition, env: env as unknown as Record<string, unknown>
+        });
+        return response(JSON.stringify(result), 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      } catch {
+        return response(JSON.stringify({ error: 'Experiment evaluation unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    if (url.pathname === '/v1/experiments/events' && method === 'GET') {
+      let actorId: string | null = null;
+      try { actorId = await authorizeOperator(request, env, ['viewer', 'operator', 'admin']); } catch { actorId = null; }
+      if (!actorId) return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      const experimentId = url.searchParams.get('experiment_id')?.trim() || undefined;
+      const rawLimit = Number(url.searchParams.get('limit'));
+      try {
+        const events = await listExperimentEventsOnD1(env.DB, {
+          ...(experimentId ? { experimentId } : {}),
+          ...(Number.isFinite(rawLimit) && rawLimit > 0 ? { limit: rawLimit } : {})
+        });
+        return response(JSON.stringify(events), 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      } catch {
+        return response(JSON.stringify({ error: 'Experiment events unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    const experimentStopMatch = url.pathname.match(/^\\/v1\\/experiments\\/([a-z0-9-]+)\\/stop$/i);
+    if (experimentStopMatch && method === 'POST') {
+      let actorId: string | null = null;
+      try { actorId = await authorizeOperator(request, env, ['operator', 'admin']); } catch { actorId = null; }
+      if (!actorId) return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      let body: unknown;
+      try { body = await request.json(); } catch { body = null; }
+      const reason = body && typeof body === 'object' && typeof (body as Record<string, unknown>).reason === 'string'
+        ? String((body as Record<string, unknown>).reason) : undefined;
+      try {
+        const result = await stopExperimentOnD1(env.DB, {
+          actorId, experimentId: experimentStopMatch[1]!,
+          ...(reason ? { reason } : {})
+        });
+        return response(JSON.stringify(result), result.stopped ? 200 : 404, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({ error: 'Experiment stop unavailable' }), 503, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
       }
