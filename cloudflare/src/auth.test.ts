@@ -15,7 +15,8 @@ const mocks = vi.hoisted(() => ({
   ensureAuthAccountIdentity: vi.fn(),
   getAccount: vi.fn(),
   getAccountByPrimaryEmail: vi.fn(),
-  upsertAccount: vi.fn()
+  upsertAccount: vi.fn(),
+  resolveAssignedRoleForUserOnD1: vi.fn()
 }));
 
 const growthEventMocks = vi.hoisted(() => ({ appendGrowthEventOnD1: vi.fn() }));
@@ -44,6 +45,7 @@ vi.mock('./authUsers.js', () => ({
   updateAuthUserPasswordRecord: mocks.updateAuthUserPasswordRecord
 }));
 vi.mock('./passwords.js', () => ({ hashPasswordScryptV1: vi.fn(async () => 'new-scrypt-hash') }));
+vi.mock('./rbacStore.js', () => ({ resolveAssignedRoleForUserOnD1: mocks.resolveAssignedRoleForUserOnD1 }));
 vi.mock('./identityStores.js', () => ({
   ensureAuthAccountIdentity: mocks.ensureAuthAccountIdentity,
   getAccount: mocks.getAccount,
@@ -81,6 +83,7 @@ describe('D1 login route', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     growthEventMocks.appendGrowthEventOnD1.mockResolvedValue(undefined);
+    mocks.resolveAssignedRoleForUserOnD1.mockImplementation(async (_db: unknown, _userId: string, fallback: string) => fallback);
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.createAuthUserRecord.mockResolvedValue(user);
     mocks.listAuthUserRecords.mockResolvedValue([user]);
@@ -159,6 +162,14 @@ describe('D1 login route', () => {
     });
     expect(JSON.stringify(body)).not.toContain('password_hash');
     expect(JSON.stringify(body)).not.toContain('not-returned');
+  });
+
+  it('returns the effective D1-assigned role at login', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    const response = await handleAuth(request({ user_id: 'person@example.com', password: 'correct' }), { DB: db });
+    const body = await response?.json() as Record<string, any>;
+    expect(body.user.role).toBe('admin');
+    expect(mocks.resolveAssignedRoleForUserOnD1).toHaveBeenCalledWith(db, user.user_id, user.role);
   });
 
   it('only issues a refresh token when explicitly requested', async () => {
