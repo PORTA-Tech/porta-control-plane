@@ -1063,7 +1063,10 @@ export async function listExperimentEventsOnD1(db: D1Database, input: {
   experimentId?: string; limit?: number;
 }): Promise<ExperimentLifecycleEventView[]> {
   const limit = Math.max(1, Math.min(200, Math.trunc(input.limit ?? 100)));
-  const result = input.experimentId
+  const existing = input.experimentId
+    ? await db.prepare('SELECT experiment_id FROM experiments WHERE experiment_id=?').bind(input.experimentId).first<{experiment_id:string}>()
+    : null;
+  const result = existing
     ? await db.prepare('SELECT event_id,type,occurred_at_utc,message,verdict FROM experiment_lifecycle_events WHERE experiment_id=? ORDER BY occurred_at_utc DESC LIMIT ?')
         .bind(input.experimentId, limit).all<{event_id:string;type:ExperimentEventType;occurred_at_utc:string;message:string;verdict:ExperimentVerdictStatus|null}>()
     : await db.prepare('SELECT event_id,type,occurred_at_utc,message,verdict FROM experiment_lifecycle_events ORDER BY occurred_at_utc DESC LIMIT ?')
