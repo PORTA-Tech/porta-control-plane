@@ -99,3 +99,9 @@ A Worker build or a passing health route is not production readiness. Do not swi
 ### Weekly digest delivery
 - `POST /api/agent/weekly-digest` is now ported with device-auth enforcement, account ownership checks, strict date validation, the production weekly email template, Resend delivery, a dedicated weekly log, and an atomic account/week send claim.
 - Daily digest delivery and server-side fallback remain outstanding.
+
+
+### Daily digest delivery
+- `POST /api/agent/daily-digest` is now ported with device-auth enforcement, account access checks, Dubai send-window/future-date guards, the production daily email renderer, Ari narrative generation, Resend delivery, account/date atomic send claims, low-activity handling, D1 daily-stat upserts, and user-history recomputation.
+- Duplicate sends are suppressed account-wide while stats refreshes remain independent of email delivery.
+- The scheduled server-side fallback for machines that are offline at send time remains outstanding.
