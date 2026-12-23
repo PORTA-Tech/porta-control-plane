@@ -6,7 +6,7 @@ import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOr
 import { authenticateAccountSession } from './deviceIdentity.js';
 import type { D1Database } from './sentReports.js';
 import { assignRbacRoleOnD1, listRbacAssignmentsOnD1, resolveAssignedRoleForUserOnD1, revokeRbacRoleOnD1, type RbacRole, type RbacScope } from './rbacStore.js';
-import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxStatusOnD1, incrementAuditMetricOnD1, listOperatorAuditEventsOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, readAuditMetricsOnD1, readConfigLedgerOnD1 } from './operatorAuditStore.js';
 import { findAuthSessionRecordByToken } from './authSessions.js';
 
 function json(body: unknown, status = 200): Response {
@@ -271,6 +271,7 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
       return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole,
         message: 'You do not have permission to execute this action.' }, 403);
     }
+    if (url.pathname === '/v1/audit/events' && method === 'GET') return json(await readConfigLedgerOnD1(db));
     if (method === 'GET' && ['/v1/audit/events', '/v1/audit/rollout-events', '/v1/audit/ledger-view'].includes(url.pathname)) {
       const rawLimit = Number(url.searchParams.get('limit') ?? (url.pathname.endsWith('ledger-view') ? 500 : 200));
       const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(1000, Math.trunc(rawLimit))) : 200;
