@@ -1,5 +1,6 @@
 import type { AccountProfile, DeviceProfile } from '@porta/api-contracts';
 import { findAuthUserRecordByUserId, updateAuthUserRecord } from './authUsers.js';
+import { listSecurityRolesOnD1, readPermissionsForRoleOnD1, readSecurityPermissionsMatrixOnD1 } from './securityPermissions.js';
 import { getAccount, getAccountByPrimaryEmail, upsertAccount, ensureAuthAccountIdentity, listMembershipsForAccount, listMembershipsForOrganization, getOrganization, listConsentRecordsForAccount } from './identityStores.js';
 import { getDeviceProfile, listDeviceProfilesForAccount, listDeviceProfilesForOrganization, upsertDeviceProfile } from './devices.js';
 import { authenticateAccountSession } from './deviceIdentity.js';
@@ -65,6 +66,26 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/security/roles' && method === 'GET') {
+    if (effectiveRole === 'agent') return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    return json(listSecurityRolesOnD1());
+  }
+  if (url.pathname === '/v1/security/permissions-matrix' && method === 'GET') {
+    if (effectiveRole === 'agent') return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    return json(readSecurityPermissionsMatrixOnD1());
+  }
+  if (url.pathname === '/v1/rbac/effective-permissions' && method === 'GET') {
+    const requested = url.searchParams.get('user_id')?.trim() || user.user_id;
+    if (effectiveRole !== 'admin' && requested.toLowerCase() !== user.user_id.toLowerCase()) {
+      return json({ error_code: 'RBAC_DENIED', message: 'Only admins can inspect permissions for other users.' }, 403);
+    }
+    const targetUser = requested.toLowerCase() === user.user_id.toLowerCase()
+      ? user : await findAuthUserRecordByUserId(db, requested);
+    const role = targetUser
+      ? await resolveAssignedRoleForUserOnD1(db, requested, targetUser.role)
+      : 'viewer';
+    return json({ user_id: requested, role, permissions: readPermissionsForRoleOnD1(role), source: 'control_plane_rbac' });
+  }
   if (url.pathname.startsWith('/v1/rbac/')) {
     if (url.pathname === '/v1/rbac/assignments' && method === 'GET') {
       if (!['operator', 'admin', 'auditor'].includes(effectiveRole)) {
