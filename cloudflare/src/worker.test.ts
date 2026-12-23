@@ -6,7 +6,7 @@ function makeDb(html: string | null): D1Database {
   const stmt: D1PreparedStatement = {
     bind: vi.fn(() => stmt),
     run: vi.fn(async () => ({ success: true, meta: { changes: 0 } })),
-    first: vi.fn(async () => html),
+    first: vi.fn(async () => html as never),
     all: vi.fn(async () => ({ success: true, results: [] }))
   };
   return { prepare: vi.fn(() => stmt) };
