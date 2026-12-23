@@ -36,6 +36,7 @@ vi.mock('./authSessions.js', () => ({
   revokeAuthSessionRecord: mocks.revokeAuthSessionRecord,
   updateAuthSessionRecord: mocks.updateAuthSessionRecord
 }));
+vi.mock('./rbacStore.js', () => ({ resolveAssignedRoleForUserOnD1: mocks.resolveAssignedRoleForUserOnD1 }));
 vi.mock('./authUsers.js', () => ({
   findAuthUserRecordByUserId: mocks.findAuthUserRecordByUserId,
   createAuthUserRecord: mocks.createAuthUserRecord,
