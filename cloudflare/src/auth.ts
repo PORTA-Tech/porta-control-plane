@@ -1,6 +1,11 @@
 import type { AuthRole } from '../../src/store/authUserStore.js';
 import type { AuthProvider } from '@porta/api-contracts';
-import { createAuthSessionRecord } from './authSessions.js';
+import {
+  createAuthSessionRecord,
+  findAuthSessionRecordByToken,
+  revokeAuthSessionFamilyRecords,
+  revokeAuthSessionRecord
+} from './authSessions.js';
 import { findAuthUserRecordByUserId, verifyAuthUserPasswordOnD1 } from './authUsers.js';
 import { getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
 import type { D1Database } from './sentReports.js';
@@ -64,9 +69,138 @@ async function materializeAccount(db: D1Database, user: {
   return account.accountId;
 }
 
+function sessionUser(session: {
+  account_id: string; user_id: string; role: AuthRole; display_name: string;
+  avatar_url?: string; auth_provider?: AuthProvider | null;
+}) {
+  return {
+    account_id: session.account_id,
+    user_id: session.user_id,
+    role: session.role,
+    display_name: session.display_name,
+    avatar_url: session.avatar_url ?? null,
+    auth_provider: session.auth_provider ?? null
+  };
+}
+
+function bearerToken(request: Request): string | null {
+  const header = request.headers.get('authorization') ?? '';
+  const match = /^Bearer\\s+(.+)$/i.exec(header);
+  return match?.[1]?.trim() || null;
+}
+
+async function mintSessionPair(db: D1Database, user: {
+  account_id: string; user_id: string; role: AuthRole; display_name: string;
+  avatar_url?: string; auth_provider?: AuthProvider | null;
+}, accountId: string, familyId: string, env: AuthEnv): Promise<{
+  accessToken: string; refreshToken: string; access: Awaited<ReturnType<typeof createAuthSessionRecord>>;
+  refreshExpiry: string;
+}> {
+  const now = new Date();
+  const issuedAt = now.toISOString();
+  const reauthExpiry = addMinutes(now, positiveMinutes(env.AUTH_REAUTH_TTL_MINUTES, 10));
+  const accessToken = newToken();
+  const access = await createAuthSessionRecord(db, {
+    session_id: crypto.randomUUID(), token: accessToken, account_id: accountId,
+    user_id: user.user_id, role: user.role, display_name: user.display_name,
+    ...(user.avatar_url ? { avatar_url: user.avatar_url } : {}),
+    ...(user.auth_provider ? { auth_provider: user.auth_provider } : {}),
+    session_type: 'access', refresh_family_id: familyId, issued_at_utc: issuedAt,
+    expires_at_utc: addMinutes(now, positiveMinutes(env.AUTH_SESSION_TTL_MINUTES, 30 * 24 * 60)),
+    reauth_expires_at_utc: reauthExpiry
+  });
+  if (!access) throw new Error('Access session could not be persisted.');
+  const refreshToken = newToken();
+  const refreshExpiry = addMinutes(now, positiveMinutes(env.AUTH_REFRESH_TTL_MINUTES, 90 * 24 * 60));
+  const refresh = await createAuthSessionRecord(db, {
+    session_id: crypto.randomUUID(), token: refreshToken, account_id: accountId,
+    user_id: user.user_id, role: user.role, display_name: user.display_name,
+    ...(user.avatar_url ? { avatar_url: user.avatar_url } : {}),
+    ...(user.auth_provider ? { auth_provider: user.auth_provider } : {}),
+    session_type: 'refresh', refresh_family_id: familyId, issued_at_utc: issuedAt,
+    expires_at_utc: refreshExpiry, reauth_expires_at_utc: reauthExpiry
+  });
+  if (!refresh) throw new Error('Refresh session could not be persisted.');
+  return { accessToken, refreshToken, access, refreshExpiry };
+}
+
 export async function handleAuth(request: Request, env: AuthEnv): Promise<Response | null> {
   const url = new URL(request.url);
-  if (url.pathname !== '/api/auth/login' || request.method.toUpperCase() !== 'POST') return null;
+  const method = request.method.toUpperCase();
+  if (url.pathname === '/api/auth/refresh' && method === 'POST') {
+    let payload: Record<string, unknown> = {};
+    try {
+      const parsed: unknown = await request.json();
+      if (parsed && typeof parsed === 'object') payload = parsed as Record<string, unknown>;
+    } catch { /* handled as missing refresh token */ }
+    const token = typeof payload.refresh_token === 'string' ? payload.refresh_token.trim() : '';
+    if (!token) return json({ error_code: 'VALIDATION_ERROR', message: 'refresh_token is required.' }, 400);
+    const record = await findAuthSessionRecordByToken(env.DB, token);
+    if (!record || record.session_type !== 'refresh' || !record.refresh_family_id) {
+      return json({ error_code: 'REFRESH_TOKEN_INVALID', message: 'Refresh token is not valid.' }, 401);
+    }
+    if (record.revoked_at_utc) {
+      await revokeAuthSessionFamilyRecords(env.DB, record.refresh_family_id, new Date().toISOString());
+      return json({ error_code: 'REFRESH_TOKEN_REUSED', message: 'This refresh token was already used. Every session in its chain has been revoked; sign in again.' }, 401);
+    }
+    const expiry = Date.parse(record.expires_at_utc);
+    if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+      return json({ error_code: 'REFRESH_TOKEN_EXPIRED', message: 'Refresh token has expired. Sign in again.' }, 401);
+    }
+    const user = await findAuthUserRecordByUserId(env.DB, record.user_id);
+    const account = await getAccount(env.DB, record.account_id);
+    if (!user || user.status !== 'active' || !account || account.status !== 'active') {
+      await revokeAuthSessionFamilyRecords(env.DB, record.refresh_family_id, new Date().toISOString());
+      return json({ error_code: 'USER_NOT_FOUND', message: 'This account no longer exists. Sign in again.' }, 401);
+    }
+    const now = new Date().toISOString();
+    const revoked = await revokeAuthSessionRecord(env.DB, token, now);
+    if (!revoked) {
+      await revokeAuthSessionFamilyRecords(env.DB, record.refresh_family_id, new Date().toISOString());
+      return json({ error_code: 'REFRESH_TOKEN_REUSED', message: 'This refresh token was already used. Every session in its chain has been revoked; sign in again.' }, 401);
+    }
+    const pair = await mintSessionPair(env.DB, user, record.account_id, record.refresh_family_id, env);
+    if (!pair.access) throw new Error('Access session creation failed.');
+    return json({
+      access_token: pair.accessToken, token_type: 'Bearer',
+      refresh_token: pair.refreshToken, refresh_expires_at_utc: pair.refreshExpiry,
+      user: sessionUser(pair.access), session_expires_at_utc: pair.access.expires_at_utc,
+      reauth_expires_at_utc: pair.access.reauth_expires_at_utc
+    });
+  }
+
+  if (url.pathname === '/api/auth/logout' && method === 'POST') {
+    const token = bearerToken(request);
+    if (token) {
+      const record = await findAuthSessionRecordByToken(env.DB, token);
+      if (record?.refresh_family_id) {
+        await revokeAuthSessionFamilyRecords(env.DB, record.refresh_family_id, new Date().toISOString());
+      } else if (record) {
+        await revokeAuthSessionRecord(env.DB, token, new Date().toISOString());
+      }
+    }
+    return json({ ok: true });
+  }
+
+  if (url.pathname === '/api/auth/me' && method === 'GET') {
+    const token = bearerToken(request);
+    if (!token) return json({ error_code: 'UNAUTHORIZED', message: 'Bearer token is required.' }, 401);
+    const session = await findAuthSessionRecordByToken(env.DB, token);
+    if (!session || session.session_type !== 'access' || session.revoked_at_utc) {
+      return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    }
+    const expiry = Date.parse(session.expires_at_utc);
+    if (!Number.isFinite(expiry) || expiry <= Date.now()) {
+      return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
+    }
+    return json({
+      ...sessionUser(session), issued_at_utc: session.issued_at_utc,
+      session_expires_at_utc: session.expires_at_utc,
+      reauth_expires_at_utc: session.reauth_expires_at_utc
+    });
+  }
+
+  if (url.pathname !== '/api/auth/login' || method !== 'POST') return null;
 
   let body: unknown;
   try {
