@@ -153,18 +153,14 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
   const rolloutAction = /^\/v1\/rollout\/(promote|halt|rollback)$/.exec(url.pathname);
   if (rolloutAction && method === 'POST') {
     const action = rolloutAction[1] as 'promote' | 'halt' | 'rollback';
-    if (action === 'rollback') {
-      if (effectiveRole !== 'admin') {
-        await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.rollback', 'role_denied');
-        return json({ error_code: 'RBAC_DENIED', required_role: 'admin', user_role: effectiveRole }, 403);
-      }
-      if (!requiresRecentReauth()) {
-        await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.rollback', 'reauth_required');
-        return json({ error_code: 'REAUTH_REQUIRED', required_role: 'admin', user_role: effectiveRole }, 403);
-      }
-    } else if (!['operator', 'admin'].includes(effectiveRole)) {
+    if (effectiveRole !== 'operator') {
       await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.' + action, 'role_denied');
       return json({ error_code: 'RBAC_DENIED', required_role: 'operator', user_role: effectiveRole }, 403);
+    }
+    if (!requiresRecentReauth()) {
+      await recordOperatorAccessDenial(db, user.user_id, effectiveRole, 'rollout.' + action, 'reauth_required');
+      return json({ error_code: 'REAUTH_REQUIRED', required_role: 'operator', user_role: effectiveRole,
+        message: 'Re-authentication is required for this sensitive action.' }, 403);
     }
     await clearExpiredRolloutCooldownOnD1(db);
     const next = action === 'promote' ? 'PROMOTING' : action === 'halt' ? 'HALTED' : 'ROLLED_BACK';
