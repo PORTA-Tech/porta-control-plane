@@ -54,6 +54,23 @@ export async function handleIdentity(request: Request, db: D1Database): Promise<
     return json({ error_code: 'SESSION_EXPIRED', message: 'Session expired or invalid.' }, 401);
   }
   const { user, account } = context;
+  const selfServiceRoutes = [
+    ['GET', '/v1/me'],
+    ['PATCH', '/v1/me/profile'],
+    ['GET', '/v1/me/organizations'],
+    ['GET', '/v1/me/devices']
+  ] as const;
+  const selfDeviceAction = /^\/v1\/me\/devices\/[^/]+\/(revoke|unlink)$/.test(url.pathname) && method === 'POST';
+  const isSelfService = selfServiceRoutes.some(([allowedMethod, path]) =>
+    method === allowedMethod && url.pathname === path
+  ) || selfDeviceAction;
+  const selfServiceRoles = new Set(['viewer', 'developer', 'operator', 'admin', 'auditor']);
+  if (isSelfService && !selfServiceRoles.has(user.role)) {
+    return json({
+      error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: user.role,
+      message: 'You do not have permission to execute this action.'
+    }, 403);
+  }
 
   if (url.pathname.startsWith('/v1/admin/')) {
     if (user.role !== 'admin') return json({ error_code: 'RBAC_DENIED', message: 'Admin role required.' }, 403);
