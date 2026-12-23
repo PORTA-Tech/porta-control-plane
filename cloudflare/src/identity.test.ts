@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(), listMachineSummariesOnD1: vi.fn(), listPresenceOnD1: vi.fn(),
+  listJoinedMachineSummariesOnD1: vi.fn(), getJoinedMachineSummaryOnD1: vi.fn(),
   listSecurityRolesOnD1: vi.fn(), readSecurityPermissionsMatrixOnD1: vi.fn(), readPermissionsForRoleOnD1: vi.fn()
 }));
 
@@ -87,6 +88,7 @@ vi.mock('./operatorAuditStore.js', () => ({
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
 vi.mock('./machineSummaries.js', () => ({ listMachineSummariesOnD1: mocks.listMachineSummariesOnD1 }));
 vi.mock('./agentPresence.js', () => ({ listPresenceOnD1: mocks.listPresenceOnD1 }));
+vi.mock('./fleetReadModels.js', () => ({ listJoinedMachineSummariesOnD1: mocks.listJoinedMachineSummariesOnD1, getJoinedMachineSummaryOnD1: mocks.getJoinedMachineSummaryOnD1 }));
 vi.mock('./securityPermissions.js', () => ({
   listSecurityRolesOnD1: mocks.listSecurityRolesOnD1,
   readSecurityPermissionsMatrixOnD1: mocks.readSecurityPermissionsMatrixOnD1,
@@ -153,6 +155,8 @@ describe('D1 identity self-service routes', () => {
     mocks.findAuthSessionRecordByToken.mockResolvedValue({ reauth_expires_at_utc: '2099-01-01T00:00:00.000Z' });
     mocks.listMachineSummariesOnD1.mockResolvedValue([]);
     mocks.listPresenceOnD1.mockResolvedValue([]);
+    mocks.listJoinedMachineSummariesOnD1.mockResolvedValue([]);
+    mocks.getJoinedMachineSummaryOnD1.mockResolvedValue(null);
     mocks.listSecurityRolesOnD1.mockReturnValue([{ role: 'viewer' }]);
     mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({ rows: [] });
     mocks.readPermissionsForRoleOnD1.mockReturnValue(['read']);
@@ -182,6 +186,18 @@ describe('D1 identity self-service routes', () => {
     const updated = await handleIdentity(request('/v1/rollout/validation-gates', 'POST', payload), db);
     expect(updated?.status).toBe(201);
     expect(mocks.upsertRolloutValidationReportOnD1).toHaveBeenCalledWith(db, payload, user.user_id);
+  });
+
+  it('serves joined machine summary list and detail to viewer roles', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    mocks.listJoinedMachineSummariesOnD1.mockResolvedValue([{ machineId: 'machine-1', displayName: 'User' }]);
+    const list = await handleIdentity(request('/v1/machines/summary'), db);
+    expect(list?.status).toBe(200);
+    await expect(list?.json()).resolves.toMatchObject([{ machineId: 'machine-1' }]);
+    mocks.getJoinedMachineSummaryOnD1.mockResolvedValue({ machineId: 'machine-1', displayName: 'User' });
+    const detail = await handleIdentity(request('/v1/machines/machine-1'), db);
+    expect(detail?.status).toBe(200);
+    expect(mocks.getJoinedMachineSummaryOnD1).toHaveBeenCalledWith(db, 'machine-1');
   });
 
   it('builds node snapshots from D1 machine summaries and presence', async () => {
