@@ -13,7 +13,8 @@ const mocks = vi.hoisted(() => ({
   getDeviceProfile: vi.fn(),
   listDeviceProfilesForAccount: vi.fn(),
   upsertDeviceProfile: vi.fn(),
-  authenticateAccountSession: vi.fn()
+  authenticateAccountSession: vi.fn(),
+  resolveAssignedRoleForUserOnD1: vi.fn()
 }));
 
 vi.mock('./authUsers.js', () => ({
@@ -36,6 +37,9 @@ vi.mock('./devices.js', () => ({
 }));
 vi.mock('./deviceIdentity.js', () => ({
   authenticateAccountSession: mocks.authenticateAccountSession
+}));
+vi.mock('./rbacStore.js', () => ({
+  resolveAssignedRoleForUserOnD1: mocks.resolveAssignedRoleForUserOnD1
 }));
 
 import { handleIdentity } from './identity.js';
@@ -65,6 +69,7 @@ describe('D1 identity self-service routes', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.authenticateAccountSession.mockResolvedValue({ accountId: 'account-1', userId: user.user_id });
+    mocks.resolveAssignedRoleForUserOnD1.mockImplementation(async (_db: unknown, _userId: string, fallback: string) => fallback);
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.getAccount.mockResolvedValue(account);
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
@@ -129,6 +134,22 @@ describe('D1 identity self-service routes', () => {
     const response = await handleIdentity(request('/v1/admin/accounts/account-2'), db);
     expect(response?.status).toBe(403);
     await expect(response?.json()).resolves.toMatchObject({ error_code: 'RBAC_DENIED' });
+  });
+
+  it('uses an active D1 fleet assignment when enforcing admin authorization', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    mocks.getAccount.mockResolvedValue(null);
+    const response = await handleIdentity(request('/v1/admin/accounts/account-2'), db);
+    expect(response?.status).toBe(404);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'ACCOUNT_NOT_FOUND' });
+    expect(mocks.resolveAssignedRoleForUserOnD1).toHaveBeenCalledWith(db, user.user_id, user.role);
+  });
+
+  it('allows a scoped D1 assignment to override the base role for self-service authorization', async () => {
+    mocks.findAuthUserRecordByUserId.mockResolvedValueOnce({ ...user, role: 'agent' });
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('viewer');
+    const response = await handleIdentity(request('/v1/me'), db);
+    expect(response?.status).toBe(200);
   });
 
   it('applies the existing self-service role policy', async () => {
