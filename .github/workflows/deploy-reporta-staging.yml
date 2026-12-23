@@ -1,0 +1,68 @@
+name: Deploy Reporta staging to Cloudflare
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_staging:
+        description: "Deploy ONLY the Reporta staging Worker and apply its staging D1 migrations"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reporta-cloudflare-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    if: ${{ inputs.confirm_staging == true }}
+    runs-on: ubuntu-latest
+    environment: reporta-staging
+    steps:
+      - name: Check out migration branch
+        uses: actions/checkout@v4
+        with:
+          ref: cloudflare-migration
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Verify staging-only target
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from 'node:fs';
+          const config = JSON.parse(fs.readFileSync('cloudflare/wrangler.jsonc', 'utf8'));
+          if (config.name !== 'reporta-control-plane-staging') throw new Error('Unexpected Worker name');
+          if (config.d1_databases?.length !== 1) throw new Error('Expected exactly one D1 binding');
+          const db = config.d1_databases[0];
+          if (db.database_name !== 'reporta-control-plane-staging') throw new Error('Unexpected D1 database name');
+          if (db.database_id !== '4be4bfa2-92d7-45bf-979b-9c4f41d10f8a') throw new Error('Unexpected D1 database ID');
+          if (!config.workers_dev) throw new Error('Expected workers.dev staging deployment');
+          console.log('Staging Worker and D1 target verified.');
+          NODE
+
+      - name: Install Wrangler
+        run: npm install --global wrangler@4
+
+      - name: Apply staging D1 migrations
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: wrangler d1 migrations apply reporta-control-plane-staging --remote --config cloudflare/wrangler.jsonc
+
+      - name: Deploy staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: wrangler deploy --config cloudflare/wrangler.jsonc
+
+      - name: Run read-only staging smoke tests
+        env:
+          REPORTA_STAGING_BASE_URL: https://reporta-control-plane-staging.insideporta2.workers.dev
+        run: node cloudflare/scripts/staging-smoke.mjs
