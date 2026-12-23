@@ -1,0 +1,152 @@
+import type { D1Database } from './sentReports.js';
+import { appendOperatorAuditEventOnD1, incrementAuditMetricOnD1 } from './operatorAuditStore.js';
+
+export type PolicyActionType = 'scale_horizontal' | 'restart_pods' | 'traffic_shift';
+export interface PolicyMetricSample {
+  schema_name: string; metric_name: string; aggregation: 'avg'|'p95'|'p99'|'max'|'min';
+  window_seconds: number; value: number;
+}
+export interface PolicyEvaluationRequest {
+  environment: string; service?: string; region?: string; metrics: PolicyMetricSample[];
+  timestamp?: string; correlation_id?: string; kill_switch_enabled?: boolean;
+}
+export interface ServiceExecutionState {
+  replicas: number; last_scale_time: string|null; last_policy_trigger: string|null;
+  trigger_count_last_hour: number; version: number;
+}
+interface RuntimeState {
+  services: Record<string, ServiceExecutionState>;
+  policies: Record<string,{last_trigger_at:string|null;trigger_timestamps:string[]}>;
+  intervention_timestamps:string[];
+  scale_events:Record<string,Array<{timestamp:string;delta:number}>>;
+  traffic_shift_events:Record<string,Array<{timestamp:string;shift:number}>>;
+}
+interface Policy {
+  policy_id:string; priority:number; enabled:boolean;
+  resource_scope:{service:string;environment:string;region?:string};
+  trigger:{schema_name:string;metric_name:string;aggregation:PolicyMetricSample['aggregation'];window_seconds:number};
+  condition:{operator:'>'|'>='|'<'|'<='|'=='|'!=';threshold:number};
+  action:
+    | {type:'scale_horizontal';min_replicas:number;max_replicas:number;scale_step:number}
+    | {type:'restart_pods';max_parallel:number}
+    | {type:'traffic_shift';shift_percentage:number;target_cluster:string};
+  cool_down_seconds:number; max_triggers_per_hour:number;
+}
+export interface SignedInterventionCommand {
+  command_id:string;policy_id:string;target_service:string;action:PolicyActionType;
+  parameters:Record<string,string|number|boolean>;issued_at:string;expires_at:string;
+  state_version:number;signature_input_hash:string;
+  signature:{algorithm:'Ed25519';key_id:'cp-root-key-01';signature:string};
+}
+export interface PolicyEvaluationResponse {
+  evaluated_at:string;triggered_policy_ids_in_order:string[];blocked_policy_ids:string[];
+  signed_commands:SignedInterventionCommand[];states:Record<string,ServiceExecutionState>;
+}
+const policies:Policy[]=[
+ {policy_id:'018f9b74-ff6a-7b10-baa1-6f4e77a2d901',priority:100,enabled:true,
+  resource_scope:{service:'payments-api',environment:'prod',region:'us-east-1'},
+  trigger:{schema_name:'control.telemetry.metric',metric_name:'cpu_usage_percent',aggregation:'p95',window_seconds:60},
+  condition:{operator:'>',threshold:85},action:{type:'scale_horizontal',min_replicas:6,max_replicas:20,scale_step:2},cool_down_seconds:300,max_triggers_per_hour:6},
+ {policy_id:'018f9b75-43c2-7e30-91fa-924ae9ab4c33',priority:200,enabled:true,
+  resource_scope:{service:'payments-api',environment:'prod'},
+  trigger:{schema_name:'control.telemetry.metric',metric_name:'memory_usage_percent',aggregation:'avg',window_seconds:300},
+  condition:{operator:'>',threshold:92},action:{type:'restart_pods',max_parallel:1},cool_down_seconds:900,max_triggers_per_hour:2},
+ {policy_id:'018f9b76-a2de-7023-bbb3-6a51a911e2d0',priority:50,enabled:true,
+  resource_scope:{service:'checkout-api',environment:'prod'},
+  trigger:{schema_name:'control.telemetry.metric',metric_name:'http_latency_ms',aggregation:'p99',window_seconds:120},
+  condition:{operator:'>',threshold:750},action:{type:'traffic_shift',shift_percentage:20,target_cluster:'checkout-api-prod-green'},cool_down_seconds:600,max_triggers_per_hour:4}
+];
+const MAX_SCALE_PER_10_MIN=6, MAX_TRAFFIC_SHIFT_PER_HOUR=50, GLOBAL_INTERVENTION_CAP_PER_HOUR=30;
+const canonical=(v:unknown):string=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(canonical).join(',')+']':'{'+Object.entries(v as Record<string,unknown>).sort(([a],[b])=>a.localeCompare(b)).map(([k,x])=>JSON.stringify(k)+':'+canonical(x)).join(',')+'}';
+const uuid=(seed:string)=>{const h=Array.from(new Uint8Array(new TextEncoder().encode(seed))).map(x=>x.toString(16).padStart(2,'0')).join('').padEnd(32,'0');return crypto.randomUUID().replace(/-/g,'').slice(0,0)+h.slice(0,8)+'-'+h.slice(8,12)+'-4'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);};
+function pemBytes(pem:string):ArrayBuffer {
+ const b64=pem.replace(/-----BEGIN PRIVATE KEY-----|-----END PRIVATE KEY-----|\\s/g,'');
+ const raw=atob(b64);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+ return bytes.buffer;
+}
+async function signPayload(payload:unknown,privatePem:string):Promise<{hash:string;signature:string}> {
+ if(!privatePem.trim())throw new Error('Control-plane Ed25519 signing private key is not configured');
+ const bytes=new TextEncoder().encode(canonical(payload));
+ const digest=await crypto.subtle.digest('SHA-256',bytes);
+ const hash=Array.from(new Uint8Array(digest)).map(x=>x.toString(16).padStart(2,'0')).join('');
+ const key=await crypto.subtle.importKey('pkcs8',pemBytes(privatePem),{name:'Ed25519'},false,['sign']);
+ const sig=await crypto.subtle.sign({name:'Ed25519'},key,new TextEncoder().encode(hash));
+ let binary='';for(const b of new Uint8Array(sig))binary+=String.fromCharCode(b);
+ return {hash,signature:btoa(binary)};
+}
+function prune(now:number,items:string[],window:number){return items.filter(x=>now-Date.parse(x)<=window);}
+function compare(v:number,op:Policy['condition']['operator'],t:number){switch(op){case'>':return v>t;case'>=':return v>=t;case'<':return v<t;case'<=':return v<=t;case'==':return v===t;case'!=':return v!==t;}}
+const serviceKey=(env:string,service:string)=>env+'/'+service;
+async function loadState(db:D1Database):Promise<RuntimeState>{
+ const row=await db.prepare("SELECT state_json FROM policy_engine_runtime_state WHERE state_id='current'").first<{state_json:string}>();
+ if(row){try{return JSON.parse(row.state_json) as RuntimeState;}catch{throw new Error('Policy runtime state is corrupt');}}
+ return {services:{'prod/payments-api':{replicas:8,last_scale_time:null,last_policy_trigger:null,trigger_count_last_hour:0,version:0},'prod/checkout-api':{replicas:12,last_scale_time:null,last_policy_trigger:null,trigger_count_last_hour:0,version:0}},policies:{},intervention_timestamps:[],scale_events:{},traffic_shift_events:{}};
+}
+async function trace(db:D1Database,input:Record<string,unknown>){
+ const signatureJson=JSON.stringify({algorithm:'Ed25519',key_id:'cp-root-key-01',signature:''});
+ await db.prepare(`INSERT OR IGNORE INTO audit_decision_traces
+ (trace_id,correlation_id,timestamp,policy_id,state_version,target_service,metrics_snapshot_json,condition_result,action_decision,action_parameters_json,confidence_score,triggered_by,signature_json)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(input.trace_id,input.correlation_id,input.timestamp,input.policy_id,input.state_version,input.target_service,JSON.stringify(input.metrics_snapshot),input.condition_result?1:0,input.action_decision,JSON.stringify(input.action_parameters),input.confidence_score,input.triggered_by,signatureJson).run();
+}
+export async function evaluatePolicyEngineOnD1(db:D1Database,request:PolicyEvaluationRequest,privateKeyPem:string):Promise<PolicyEvaluationResponse>{
+ const now=request.timestamp??new Date().toISOString(),nowMs=Date.parse(now);
+ if(!Number.isFinite(nowMs))throw new Error('Invalid policy evaluation timestamp');
+ const correlation=request.correlation_id??crypto.randomUUID(),kill=request.kill_switch_enabled??true;
+ const state=await loadState(db);state.intervention_timestamps=prune(nowMs,state.intervention_timestamps,3600000);
+ const triggered:string[]=[],blocked:string[]=[],commands:SignedInterventionCommand[]=[];
+ const ordered=policies.filter(p=>p.enabled).sort((a,b)=>a.priority-b.priority||a.policy_id.localeCompare(b.policy_id));
+ for(const p of ordered){
+  if(p.resource_scope.environment!==request.environment||(request.service&&p.resource_scope.service!==request.service)||(p.resource_scope.region&&request.region&&p.resource_scope.region!==request.region))continue;
+  const metric=request.metrics.find(m=>m.schema_name===p.trigger.schema_name&&m.metric_name===p.trigger.metric_name&&m.aggregation===p.trigger.aggregation&&m.window_seconds===p.trigger.window_seconds);
+  const key=serviceKey(p.resource_scope.environment,p.resource_scope.service),svc=state.services[key];
+  const snap=metric?{[metric.metric_name]:metric.value,[metric.aggregation+'_window']:metric.window_seconds}:{missing_metric:true};
+  const condition=!!metric&&compare(metric.value,p.condition.operator,p.condition.threshold);
+  const runtime=state.policies[p.policy_id]??{last_trigger_at:null,trigger_timestamps:[]};
+  runtime.trigger_timestamps=prune(nowMs,runtime.trigger_timestamps,3600000);state.policies[p.policy_id]=runtime;
+  let decision:'blocked'|'skip'|'cooldown'|'intervene'='intervene',reason='';
+  if(!svc||!metric){decision='blocked';reason='missing_metric_or_state';}
+  else if(!condition){decision='skip';reason='condition_not_met';}
+  else if(!kill){decision='blocked';reason='kill_switch_disabled';}
+  else if(runtime.last_trigger_at&&nowMs-Date.parse(runtime.last_trigger_at)<p.cool_down_seconds*1000){decision='cooldown';reason='cooldown_active';}
+  else if(runtime.trigger_timestamps.length>=p.max_triggers_per_hour){decision='blocked';reason='hourly_trigger_cap';}
+  else if(state.intervention_timestamps.length>=GLOBAL_INTERVENTION_CAP_PER_HOUR){decision='blocked';reason='global_intervention_cap';}
+  let params:Record<string,string|number|boolean>={};
+  if(decision==='intervene'&&svc){
+   if(p.action.type==='scale_horizontal'){
+    const hist=(state.scale_events[key]??[]).filter(e=>nowMs-Date.parse(e.timestamp)<=600000);state.scale_events[key]=hist;
+    const used=hist.reduce((n,e)=>n+e.delta,0),available=Math.max(0,MAX_SCALE_PER_10_MIN-used);
+    const next=Math.min(p.action.max_replicas,Math.max(p.action.min_replicas,svc.replicas+Math.min(p.action.scale_step,available)));
+    if(available<=0||next<=svc.replicas){decision='blocked';reason='scale_limit_reached';}
+    else{const delta=next-svc.replicas;svc.replicas=next;svc.last_scale_time=now;hist.push({timestamp:now,delta});params={desired_replicas:next,reason:'cpu_p95_above_'+p.condition.threshold+'_percent'};}
+   }else if(p.action.type==='traffic_shift'){
+    const hist=(state.traffic_shift_events[key]??[]).filter(e=>nowMs-Date.parse(e.timestamp)<=3600000);state.traffic_shift_events[key]=hist;
+    const used=hist.reduce((n,e)=>n+e.shift,0),available=Math.max(0,MAX_TRAFFIC_SHIFT_PER_HOUR-used),shift=Math.min(p.action.shift_percentage,available);
+    if(shift<=0){decision='blocked';reason='traffic_shift_limit_reached';}
+    else{hist.push({timestamp:now,shift});params={shift_percentage:shift,target_cluster:p.action.target_cluster};}
+   }else params={max_parallel:p.action.max_parallel};
+  }
+  if(decision==='intervene'&&svc){
+   svc.version++;svc.last_policy_trigger=p.policy_id;svc.trigger_count_last_hour++;runtime.last_trigger_at=now;runtime.trigger_timestamps.push(now);state.intervention_timestamps.push(now);
+   const base={command_id:crypto.randomUUID(),policy_id:p.policy_id,target_service:p.resource_scope.service,action:p.action.type,parameters:params,issued_at:now,expires_at:new Date(nowMs+300000).toISOString(),state_version:svc.version};
+   const signed=await signPayload(base,privateKeyPem);
+   const command:SignedInterventionCommand={...base,signature_input_hash:signed.hash,signature:{algorithm:'Ed25519',key_id:'cp-root-key-01',signature:signed.signature}};
+   commands.push(command);triggered.push(p.policy_id);
+   await db.prepare(`INSERT INTO signed_intervention_commands(command_id,policy_id,target_service,action,parameters_json,issued_at,expires_at,state_version,signature_input_hash,signature_json,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(command.command_id,command.policy_id,command.target_service,command.action,JSON.stringify(command.parameters),command.issued_at,command.expires_at,command.state_version,command.signature_input_hash,JSON.stringify(command.signature),JSON.stringify(command)).run();
+   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc.version,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:true,action_decision:'intervene',action_parameters:params,confidence_score:1,triggered_by:'policy-engine-v1'});
+   await incrementAuditMetricOnD1(db,'policy_trigger_total',1,{policy_id:p.policy_id});await incrementAuditMetricOnD1(db,'intervention_signed_total',1,{policy_id:p.policy_id});
+  }else{
+   blocked.push(p.policy_id);
+   await trace(db,{trace_id:crypto.randomUUID(),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc?.version??0,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:condition,action_decision:decision,action_parameters:{reason},confidence_score:condition?1:0,triggered_by:'policy-engine-v1'});
+   if(decision==='cooldown')await incrementAuditMetricOnD1(db,'policy_cooldown_active_total',1,{policy_id:p.policy_id});
+  }
+ }
+ await incrementAuditMetricOnD1(db,'policy_evaluations_total',ordered.length,{environment:request.environment});
+ const updated=await db.prepare(`INSERT INTO policy_engine_runtime_state(state_id,state_json,updated_at_utc) VALUES('current',?,?)
+ ON CONFLICT(state_id) DO UPDATE SET state_json=excluded.state_json,updated_at_utc=excluded.updated_at_utc`).bind(JSON.stringify(state),new Date().toISOString()).run();
+ if(!updated.success)throw new Error('Policy state persistence failed');
+ await appendOperatorAuditEventOnD1(db,'policy-engine','policy.evaluate','policy-engine',{environment:request.environment,triggered:triggered.length,blocked:blocked.length});
+ return {evaluated_at:now,triggered_policy_ids_in_order:triggered,blocked_policy_ids:blocked,signed_commands:commands,states:state.services};
+}
+export async function getPolicyEngineStateOnD1(db:D1Database,environment:string,service:string):Promise<ServiceExecutionState|null>{
+ const state=await loadState(db);return state.services[serviceKey(environment,service)]??null;
+}
