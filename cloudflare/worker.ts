@@ -3,6 +3,8 @@ import { parseDeviceRegistrationRequest, registerDeviceOnD1, linkDeviceOnD1, unl
 import { handleReports } from './src/reports.js';
 import { handleAuth } from './src/auth.js';
 import { handleIdentity } from './src/identity.js';
+import { requireDeviceAuth } from './src/deviceAuth.js';
+import { appendMachineActionEventOnD1, isMachineActionEvent } from './src/machineActions.js';
 
 interface Env {
   DB: D1Database;
@@ -154,6 +156,33 @@ export default {
         'X-Robots-Tag': 'noindex, nofollow, noarchive, nosnippet',
         'Cache-Control': 'private, no-store'
       });
+    }
+
+    if (method === 'POST' && url.pathname === '/api/agent/action-events') {
+      try {
+        const decision = await requireDeviceAuth(env.DB, request, env);
+        if (!decision.allowed) {
+          return response(JSON.stringify(decision.body), decision.status, {
+            'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+          });
+        }
+        let payload: unknown;
+        try { payload = await request.json(); } catch { payload = null; }
+        const events = Array.isArray(payload) ? payload : [];
+        if (!events.every(isMachineActionEvent)) {
+          return response(JSON.stringify({ error: 'invalid machine action event payload' }), 400, {
+            'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+          });
+        }
+        for (const event of events) await appendMachineActionEventOnD1(env.DB, event);
+        return response(JSON.stringify({ accepted: true, count: events.length }), 202, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
     }
 
     if (url.pathname.startsWith('/v1/')) {
