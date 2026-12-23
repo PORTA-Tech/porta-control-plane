@@ -23,6 +23,7 @@ import { resolveAssignedRoleForUserOnD1 } from './src/rbacStore.js';
 import { evaluateSLOGatesOnD1, type SLOMetricsOnD1 } from './src/sloEvaluator.js';
 import { evaluateCohortsOnD1 } from './src/cohortEvaluation.js';
 import { evaluateExperimentOnD1, listExperimentEventsOnD1, stopExperimentOnD1 } from './src/experimentEvaluation.js';
+import { evaluateSystemHealthOnD1, recordSystemUiHealthSampleOnD1 } from './src/systemHealth.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
@@ -579,6 +580,45 @@ export default {
         });
       } catch {
         return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    if (url.pathname === '/v1/system/health' && method === 'GET') {
+      let actorId: string | null = null;
+      try { actorId = await authorizeOperator(request, env, ['viewer', 'developer', 'operator', 'admin', 'auditor']); } catch { actorId = null; }
+      if (!actorId) return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      try {
+        const result = await evaluateSystemHealthOnD1(env.DB, env as unknown as Record<string, unknown>);
+        return response(JSON.stringify({
+          ...result, fleet_reporting: { persistence_mode: 'd1', database_configured: true }
+        }), 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      } catch {
+        return response(JSON.stringify({ error: 'System health unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    if (url.pathname === '/v1/system/ui-metrics' && method === 'POST') {
+      let actorId: string | null = null;
+      try { actorId = await authorizeOperator(request, env, ['viewer', 'developer', 'operator', 'admin', 'auditor']); } catch { actorId = null; }
+      if (!actorId) return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
+        'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+      });
+      let body: unknown;
+      try { body = await request.json(); } catch { body = null; }
+      const payload = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+      try {
+        await recordSystemUiHealthSampleOnD1(env.DB, payload);
+        return response(JSON.stringify({ ok: true }), 202, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({ error: 'System UI metrics unavailable' }), 503, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
       }
