@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createHash } from 'node:crypto';
 import { appendOperatorAuditEventOnD1, listOperatorAuditEventsOnD1, listPendingAuditOutboxOnD1,
   markAuditOutboxDeliveredOnD1, markAuditOutboxFailedOnD1, getAuditOutboxStatusOnD1, dispatchAuditOutboxOnD1, listRecentDeviceCredentialIssuancesOnD1, listSecurityEventsOnD1, readSensitivePolicyOnD1, updateSensitivePolicyOnD1, readAuditAlertHistoryOnD1, readActiveAuditAlertsOnD1, resolveAuditAlertOnD1, listDecisionTracesOnD1, verifyDecisionTraceOnD1, incrementAuditMetricOnD1, readAuditMetricsOnD1, appendConfigLedgerRecordOnD1, readConfigLedgerOnD1, verifyConfigLedgerIntegrityOnD1 } from './operatorAuditStore.js';
 import type { D1Database } from './sentReports.js';
@@ -34,6 +35,19 @@ describe('D1 operator audit and outbox', () => {
     expect(statement.bind).toHaveBeenCalledWith(1);
     expect(all).toHaveBeenCalledTimes(2);
   });
+  it('verifies configuration ledger record hashes and previous-hash chain', async () => {
+    const { db, all } = database();
+    const unsigned = {
+      configSeq: 2, configVersion: '2.0.0', appliedAtUtc: '2026-12-23T08:00:00.000Z',
+      issuerId: 'operator-1', payload: { feature: true }, rolloutStatus: 'applied'
+    };
+    const hash = createHash('sha256').update(JSON.stringify(unsigned)).digest('hex');
+    all.mockResolvedValue({ results: [{ record_json: JSON.stringify({ ...unsigned, hash }) }] });
+    await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: true });
+    all.mockResolvedValue({ results: [{ record_json: JSON.stringify({ ...unsigned, hash: 'tampered' }) }] });
+    await expect(verifyConfigLedgerIntegrityOnD1(db)).resolves.toEqual({ ok: false, index: 0, reason: 'hash_mismatch' });
+  });
+
   it('appends a hashed configuration ledger record to D1', async () => {
     const { db, run } = database();
     const record = await appendConfigLedgerRecordOnD1(db, {
