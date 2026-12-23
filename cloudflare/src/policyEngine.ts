@@ -143,7 +143,7 @@ async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluati
    await incrementAuditMetricOnD1(db,'policy_trigger_total',1,{policy_id:p.policy_id});await incrementAuditMetricOnD1(db,'intervention_signed_total',1,{policy_id:p.policy_id});
   }else{
    blocked.push(p.policy_id);
-   await trace(db,{trace_id:await deterministicUuid(`${p.policy_id}:${now}:${decision==='skip'?'skip:condition':decision==='cooldown'?'cooldown':'blocked:'+reason}`),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc?.version??0,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:condition,action_decision:decision,action_parameters:{reason},confidence_score:condition?1:0,triggered_by:'policy-engine-v1'},privateKeyPem);
+   await trace(db,{trace_id:await deterministicUuid(`${p.policy_id}:${now}:${decision==='skip'?'skip:condition':decision==='cooldown'?'cooldown':'blocked:'+reason}`),correlation_id:correlation,timestamp:now,policy_id:p.policy_id,state_version:svc?.version??0,target_service:p.resource_scope.service,metrics_snapshot:snap,condition_result:condition,action_decision:decision,action_parameters:{reason},confidence_score:metric?1:0,triggered_by:'policy-engine-v1'},privateKeyPem);
    if(decision==='cooldown')await incrementAuditMetricOnD1(db,'policy_cooldown_active_total',1,{policy_id:p.policy_id});
   }
  }
