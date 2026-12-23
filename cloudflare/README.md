@@ -243,8 +243,11 @@ The Cloudflare branch now contains additional D1-backed operator infrastructure:
 
 The corresponding D1 tables are in migration `0003_operator_audit_outbox.sql`. The D1 configuration ledger deliberately uses a separate append ID from `config_seq`, because rejected or non-monotonic submissions must still be recorded even when the same config sequence appears more than once.
 
-Before staging config-signature tests, configure these Worker bindings from the existing control-plane trust configuration:
+Before staging operator and config-signature tests, configure these Worker bindings from the existing control-plane trust configuration:
 
+- `PORTA_OPERATOR_KEY`: secret used by the `x-operator-key` authentication mode; store it as a Cloudflare secret, never in source control.
+- `CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED`: adapter rollout feature gate; keep false until explicitly approved.
+- `ROLLOUT_MIN_SAMPLE_MACHINES`: minimum cohort sample size for adapter observability; defaults to `20`.
 - `CONTROL_PLANE_PUBLIC_KEY_PEM`: trusted public key used to verify signed config envelopes.
 - `CONTROL_PLANE_SIGNING_PUBLIC_KEY_PEM`: public key used to verify Ed25519 decision-trace signatures.
 - `CONTROL_PLANE_TRUSTED_ISSUERS`: comma-separated issuer allowlist; defaults to `control-plane` when unset.
