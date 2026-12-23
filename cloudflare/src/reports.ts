@@ -6,7 +6,7 @@ import { claimReportForSend, deleteSentReport, markReportOutcome, type D1Databas
 
 const FROM_ADDRESS='reports@useporta.com';
 const SYNTHETIC_DOMAIN='@porta.internal';
-type Env={RESEND_API_KEY?:string;PORTA_PUBLIC_BASE_URL?:string;PORTA_DEVICE_AUTH_MODE?:string;DB:D1Database};
+type Env={RESEND_API_KEY?:string;PORTA_PUBLIC_BASE_URL?:string;PORTA_DEVICE_AUTH_MODE?:string;ANTHROPIC_API_KEY?:string;DB:D1Database};
 const str=(v:unknown)=>typeof v==='string'?v.trim():'';
 const num=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:0;
 const isSynthetic=(v:string)=>v.toLowerCase().endsWith(SYNTHETIC_DOMAIN);
@@ -48,6 +48,25 @@ export async function handleReports(request:Request,env:Env):Promise<Response|nu
   const accountId=str(u.searchParams.get('accountId'));if(!accountId)return json({success:false,reason:'account_id_required'},400);
   const access=await allowDeviceAccountAccess(env.DB,identity,accountId,env);if(!access.allowed)return json({success:false,reason:'device_account_mismatch'},403);
   const s=await sender(env.DB,accountId);return json(s?{success:true,fromName:s.fromName,fromAddress:FROM_ADDRESS,replyTo:s.replyTo}:{success:false,reason:'account_or_sender_invalid'});
+ }
+ if(method==='POST'&&p==='/api/reports/summary'){
+  let body:Record<string,unknown>;try{body=await request.json() as Record<string,unknown>;}catch{return json({success:false,reason:'invalid_json'},400);}
+  const accountId=str(body.accountId);if(!accountId)return json({success:false,reason:'account_id_required'},400);
+  const access=await allowDeviceAccountAccess(env.DB,identity,accountId,env);if(!access.allowed)return json({success:false,reason:'device_account_mismatch'},403);
+  const raw=Array.isArray(body.tasks)?body.tasks:[];
+  const tasks=raw.map(x=>{const t=(x??{}) as Record<string,unknown>;return {clientLabel:str(t.clientLabel),status:status(t.status),hours:num(t.hours),result:str(t.result),blockedReason:str(t.blockedReason)};}).filter(t=>t.clientLabel.length>0);
+  if(!tasks.length)return json({success:false,reason:'nothing_to_summarise'});
+  if(!env.ANTHROPIC_API_KEY)return json({success:false,reason:'draft_unavailable'});
+  const facts=[`Project: ${str(body.projectName)}`,`Period: ${str(body.rangeStartLocal)} to ${str(body.rangeEndLocal)}`,'','Tasks:',...tasks.flatMap(t=>[`- ${t.clientLabel}`,`  status: ${t.status}`,`  hours: ${t.hours}`,...(t.result?[ `  result: ${t.result}` ]:[]),...(t.status==='blocked'&&t.blockedReason?[ `  waiting on: ${t.blockedReason}` ]:[])])].join('\\n');
+  const system='You write the opening summary of a progress report that a freelancer sends to a paying client. You know only the project name, period, and each task client-facing label, status, hours, and the freelancer\'s own one-line result. Write one paragraph of 3–5 sentences in plain professional English. Lead with completed outcomes; mention in-progress or blocked work accurately. Never invent facts or describe focus, productivity, or app usage. Do not list hours. Write as the freelancer, without greeting, sign-off, heading, or bullets. If facts are thin, say only what is certain.';
+  try{
+   const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'x-api-key':env.ANTHROPIC_API_KEY,'anthropic-version':'2023-06-01','content-type':'application/json'},body:JSON.stringify({model:'claude-opus-5',max_tokens:700,system,messages:[{role:'user',content:`Draft the summary for this report.\\n\\n${facts}`} ]}),signal:AbortSignal.timeout(30000)});
+   if(!r.ok)return json({success:false,reason:'draft_unavailable'});
+   const data=await r.json() as {content?:Array<{type?:string;text?:string}>;stop_reason?:string};
+   if(data.stop_reason==='refusal')return json({success:false,reason:'draft_unavailable'});
+   const summary=(data.content??[]).filter(x=>x.type==='text').map(x=>x.text??'').join('').trim();
+   return summary?json({success:true,summary}):json({success:false,reason:'draft_unavailable'});
+  }catch{return json({success:false,reason:'draft_unavailable'});}
  }
  if(method==='POST'&&(p==='/api/reports/preview'||p==='/api/reports/send')){
   let body:Record<string,unknown>;try{body=await request.json() as Record<string,unknown>;}catch{return json({success:false,reason:'invalid_json'},400);}
