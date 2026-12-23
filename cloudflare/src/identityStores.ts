@@ -5,6 +5,11 @@ import type { D1Database } from './sentReports.js';
 
 function decode<T>(value: T | string): T { return typeof value === 'string' ? JSON.parse(value) as T : value; }
 
+export async function listAccountsOnD1(db: D1Database): Promise<AccountProfile[]> {
+  const rows = await db.prepare('SELECT payload_json FROM accounts ORDER BY created_at ASC, account_id ASC')
+    .all<{ payload_json: AccountProfile | string }>();
+  return (rows.results ?? []).map(row => decode(row.payload_json));
+}
 export async function getAccount(db: D1Database, id: string): Promise<AccountProfile | null> {
   const row = await db.prepare('SELECT payload_json FROM accounts WHERE account_id = ? LIMIT 1').bind(id).first<{payload_json: AccountProfile|string}>();
   return row ? decode(row.payload_json) : null;
