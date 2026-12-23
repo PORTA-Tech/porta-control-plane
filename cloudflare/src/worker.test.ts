@@ -51,7 +51,7 @@ describe('Cloudflare Worker entry point', () => {
 
   it('fails closed for routes that have not yet been migrated', async () => {
     const result = await worker.fetch(
-      new Request('https://staging.example/api/reports/send', { method: 'POST' }),
+      new Request('https://staging.example/api/agent/not-yet-ported', { method: 'POST' }),
       { DB: makeDb(null) }
     );
 
