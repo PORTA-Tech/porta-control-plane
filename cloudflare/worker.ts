@@ -15,9 +15,11 @@ import { runAppCategoryCategorizationOnD1 } from './src/appCategoryWorker.js';
 import { buildNarrativeLineOnD1, isNarrativeKind } from './src/narrative.js';
 import { handleWeeklyDigest } from './src/weeklyDigest.js';
 import { handleDailyDigest, runDailyDigestFallbackOnD1 } from './src/dailyDigest.js';
+import { evaluatePolicyEngineOnD1, getPolicyEngineStateOnD1 } from './src/policyEngine.js';
 
 interface Env {
   PORTA_OPERATOR_KEY?: string;
+  CONTROL_PLANE_SIGNING_PRIVATE_KEY_PEM?: string;
   CONTROL_PLANE_ADAPTER_EXPANSION_ENABLED?: string;
   ROLLOUT_MIN_SAMPLE_MACHINES?: string;
   DB: D1Database;
@@ -411,6 +413,79 @@ export default {
           await appendMachineActionEventOnD1(env.DB, event);
         }
         return response(JSON.stringify({ accepted: true, count: events.length }), 202, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({ error: 'Service temporarily unavailable' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    if (url.pathname === '/v1/policy/evaluate' && method === 'POST') {
+      const operatorKey = env.PORTA_OPERATOR_KEY ?? '';
+      const suppliedKey = request.headers.get('x-operator-key') ?? '';
+      const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
+      const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
+      if (!operatorKey || suppliedKey !== operatorKey || !operatorId || !['operator','admin'].includes(role)) {
+        return response(JSON.stringify({ error_code: 'RBAC_DENIED', message: 'Operator authentication and policy permission are required.' }), 403, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+      let raw: unknown;
+      try { raw = await request.json(); } catch { raw = null; }
+      const body = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+      const metrics = Array.isArray(body.metrics) ? body.metrics : [];
+      const validMetric = (m: unknown): boolean => {
+        if (!m || typeof m !== 'object' || Array.isArray(m)) return false;
+        const x = m as Record<string, unknown>;
+        return typeof x.schema_name === 'string' && x.schema_name.length > 0 &&
+          typeof x.metric_name === 'string' && x.metric_name.length > 0 &&
+          ['avg','p95','p99','max','min'].includes(String(x.aggregation)) &&
+          Number.isInteger(x.window_seconds) && Number(x.window_seconds) > 0 &&
+          typeof x.value === 'number' && Number.isFinite(x.value);
+      };
+      if (typeof body.environment !== 'string' || !body.environment.trim() || metrics.length > 100 || !metrics.every(validMetric) ||
+          (body.service !== undefined && typeof body.service !== 'string') ||
+          (body.region !== undefined && typeof body.region !== 'string') ||
+          (body.timestamp !== undefined && (typeof body.timestamp !== 'string' || !Number.isFinite(Date.parse(body.timestamp)))) ||
+          (body.correlation_id !== undefined && typeof body.correlation_id !== 'string') ||
+          (body.kill_switch_enabled !== undefined && typeof body.kill_switch_enabled !== 'boolean')) {
+        return response(JSON.stringify({ error: 'invalid_request' }), 400, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+      try {
+        const result = await evaluatePolicyEngineOnD1(env.DB, {
+          environment: body.environment.trim(), metrics: metrics as import('./src/policyEngine.js').PolicyMetricSample[],
+          ...(typeof body.service === 'string' && body.service ? { service: body.service } : {}),
+          ...(typeof body.region === 'string' && body.region ? { region: body.region } : {}),
+          ...(typeof body.timestamp === 'string' ? { timestamp: body.timestamp } : {}),
+          ...(typeof body.correlation_id === 'string' && body.correlation_id ? { correlation_id: body.correlation_id } : {}),
+          ...(typeof body.kill_switch_enabled === 'boolean' ? { kill_switch_enabled: body.kill_switch_enabled } : {})
+        }, env.CONTROL_PLANE_SIGNING_PRIVATE_KEY_PEM ?? '');
+        return response(JSON.stringify(result), 200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      } catch {
+        return response(JSON.stringify({ error: 'Policy evaluation unavailable; no intervention was confirmed.' }), 503, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+    }
+
+    const policyStateMatch = /^\\/v1\\/policy\\/state\\/([a-z0-9._-]+)\\/([a-z0-9._-]+)$/i.exec(url.pathname);
+    if (policyStateMatch && method === 'GET') {
+      const operatorKey = env.PORTA_OPERATOR_KEY ?? '';
+      const suppliedKey = request.headers.get('x-operator-key') ?? '';
+      const role = (request.headers.get('x-operator-role') ?? '').toLowerCase();
+      const operatorId = request.headers.get('x-operator-id')?.trim() ?? '';
+      if (!operatorKey || suppliedKey !== operatorKey || !operatorId || !['operator','admin','auditor'].includes(role)) {
+        return response(JSON.stringify({ error_code: 'RBAC_DENIED' }), 403, {
+          'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
+        });
+      }
+      try {
+        const state = await getPolicyEngineStateOnD1(env.DB, decodeURIComponent(policyStateMatch[1]!), decodeURIComponent(policyStateMatch[2]!));
+        return response(JSON.stringify(state ?? { error: 'not_found' }), state ? 200 : 404, {
           'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store'
         });
       } catch {
