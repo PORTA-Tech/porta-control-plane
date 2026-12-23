@@ -18,7 +18,8 @@ const mocks = vi.hoisted(() => ({
   listOperatorAuditEventsOnD1: vi.fn(), getAuditOutboxStatusOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
-  findAuthSessionRecordByToken: vi.fn()
+  findAuthSessionRecordByToken: vi.fn(),
+  listSecurityRolesOnD1: vi.fn(), readSecurityPermissionsMatrixOnD1: vi.fn(), readPermissionsForRoleOnD1: vi.fn()
 }));
 
 vi.mock('./authUsers.js', () => ({
@@ -54,6 +55,11 @@ vi.mock('./operatorAuditStore.js', () => ({
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
+vi.mock('./securityPermissions.js', () => ({
+  listSecurityRolesOnD1: mocks.listSecurityRolesOnD1,
+  readSecurityPermissionsMatrixOnD1: mocks.readSecurityPermissionsMatrixOnD1,
+  readPermissionsForRoleOnD1: mocks.readPermissionsForRoleOnD1
+}));
 
 import { handleIdentity } from './identity.js';
 import type { D1Database } from './sentReports.js';
@@ -90,6 +96,9 @@ describe('D1 identity self-service routes', () => {
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
     mocks.appendOperatorAuditEventOnD1.mockResolvedValue({ eventId: 'event-1' });
     mocks.findAuthSessionRecordByToken.mockResolvedValue({ reauth_expires_at_utc: '2099-01-01T00:00:00.000Z' });
+    mocks.listSecurityRolesOnD1.mockReturnValue([{ role: 'viewer' }]);
+    mocks.readSecurityPermissionsMatrixOnD1.mockReturnValue({ rows: [] });
+    mocks.readPermissionsForRoleOnD1.mockReturnValue(['read']);
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.getAccount.mockResolvedValue(account);
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
@@ -128,6 +137,22 @@ describe('D1 identity self-service routes', () => {
     const response = await handleIdentity(request('/v1/audit/events'), db);
     expect(response?.status).toBe(403);
     expect(mocks.listOperatorAuditEventsOnD1).not.toHaveBeenCalled();
+  });
+
+  it('serves the security roles and permission matrix', async () => {
+    const roles = await handleIdentity(request('/v1/security/roles'), db);
+    expect(roles?.status).toBe(200);
+    const matrix = await handleIdentity(request('/v1/security/permissions-matrix'), db);
+    expect(matrix?.status).toBe(200);
+    expect(mocks.listSecurityRolesOnD1).toHaveBeenCalled();
+    expect(mocks.readSecurityPermissionsMatrixOnD1).toHaveBeenCalled();
+  });
+
+  it('returns effective permissions for the caller but blocks cross-user inspection', async () => {
+    const own = await handleIdentity(request('/v1/rbac/effective-permissions'), db);
+    expect(own?.status).toBe(200);
+    const other = await handleIdentity(request('/v1/rbac/effective-permissions?user_id=other@example.com'), db);
+    expect(other?.status).toBe(403);
   });
 
   it('lists D1 RBAC assignments for an authorized operator', async () => {
