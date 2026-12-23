@@ -10,6 +10,7 @@ import { appendOperatorAuditEventOnD1, dispatchAuditOutboxOnD1, getAuditOutboxSt
 import { findAuthSessionRecordByToken } from './authSessions.js';
 import { listMachineSummariesOnD1 } from './machineSummaries.js';
 import { listPresenceOnD1 } from './agentPresence.js';
+import { listJoinedMachineSummariesOnD1, getJoinedMachineSummaryOnD1 } from './fleetReadModels.js';
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -144,6 +145,23 @@ export async function handleIdentity(request: Request, db: D1Database, env: { CO
     const expiry = sessionRecord ? Date.parse(sessionRecord.reauth_expires_at_utc) : NaN;
     return Number.isFinite(expiry) && expiry > Date.now();
   };
+  if (url.pathname === '/v1/machines/summary' && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    return json(await listJoinedMachineSummariesOnD1(db));
+  }
+  const machineMatch = /^\/v1\/machines\/([^/]+)$/.exec(url.pathname);
+  if (machineMatch && method === 'GET') {
+    if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
+      return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
+    }
+    const machineId = decodeURIComponent(machineMatch[1] ?? '').trim();
+    if (!machineId) return json({ error: 'machineId is required' }, 400);
+    const summary = await getJoinedMachineSummaryOnD1(db, machineId);
+    if (!summary) return json({ error: 'machine not found' }, 404);
+    return json(summary);
+  }
   if (url.pathname === '/v1/nodes/snapshot' && method === 'GET') {
     if (!['viewer', 'operator', 'admin'].includes(effectiveRole)) {
       return json({ error_code: 'RBAC_DENIED', required_role: 'viewer', user_role: effectiveRole }, 403);
