@@ -281,6 +281,21 @@ describe('D1 identity self-service routes', () => {
     expect(mocks.readConfigLedgerOnD1).toHaveBeenCalledWith(db);
   });
 
+  it('projects operator audit events into the filtered ledger-view contract', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    mocks.listOperatorAuditEventsOnD1.mockResolvedValue([{
+      eventId: 'event-1', actorId: 'operator-1', action: 'rollout.transition',
+      occurredAtUtc: '2026-12-23T08:00:00.000Z',
+      metadata: { from: 'IDLE', to: 'PROMOTING', cohortId: 'canary-1', correlation_id: 'corr-1' }
+    }]);
+    const response = await handleIdentity(request('/v1/audit/ledger-view?actor=operator-1&action=rollout.transition'), db);
+    expect(response?.status).toBe(200);
+    await expect(response?.json()).resolves.toMatchObject([{
+      action: 'rollout.transition', actor: 'operator-1', cohort: 'canary-1',
+      previous_state: 'IDLE', resulting_state: 'PROMOTING', correlation_id: 'corr-1'
+    }]);
+  });
+
   it('returns the configuration ledger from audit events', async () => {
     mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
     const response = await handleIdentity(request('/v1/audit/events'), db);
