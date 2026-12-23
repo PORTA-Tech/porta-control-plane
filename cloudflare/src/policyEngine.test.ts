@@ -38,6 +38,10 @@ function database() {
       };
       return statement as unknown as D1PreparedStatement;
     }
+    ,
+    async batch(statements: D1PreparedStatement[]) {
+      return Promise.all(statements.map(statement => statement.run()));
+    }
   } as unknown as D1Database;
   return { db, commands, traces, metrics, audit, getState: () => stateJson };
 }
