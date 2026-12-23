@@ -68,6 +68,11 @@ function fakeDb() {
         }
       };
       return statement as unknown as D1PreparedStatement;
+    },
+    async batch(statements: D1PreparedStatement[]) {
+      const results = [];
+      for (const statement of statements) results.push(await statement.run());
+      return results;
     }
   } as unknown as D1Database;
   return { db, events, getRuntime: () => runtime };
