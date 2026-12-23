@@ -7,7 +7,7 @@ import {
   revokeAuthSessionRecord,
   updateAuthSessionRecord
 } from './authSessions.js';
-import { createAuthUserRecord, findAuthUserRecordByUserId, updateAuthUserPasswordRecord, updateAuthUserRecord, verifyAuthUserPasswordOnD1 } from './authUsers.js';
+import { createAuthUserRecord, findAuthUserRecordByUserId, listAuthUserRecords, updateAuthUserPasswordRecord, updateAuthUserRecord, verifyAuthUserPasswordOnD1 } from './authUsers.js';
 import { ensureAuthAccountIdentity, getAccount, getAccountByPrimaryEmail, upsertAccount } from './identityStores.js';
 import type { D1Database } from './sentReports.js';
 import { hashPasswordScryptV1 } from './passwords.js';
@@ -195,6 +195,13 @@ export async function handleAuth(request: Request, env: AuthEnv): Promise<Respon
       }
     }
     return json({ ok: true });
+  }
+
+  if (url.pathname === '/api/auth/users' && method === 'GET') {
+    const users = await listAuthUserRecords(env.DB);
+    return json(users.map(user => ({
+      user_id: user.user_id, role: user.role, display_name: user.display_name
+    })).sort((a, b) => a.user_id.localeCompare(b.user_id)));
   }
 
   if (url.pathname === '/api/auth/access-help' && method === 'GET') {
