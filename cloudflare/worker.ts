@@ -9,6 +9,7 @@ import { normalizeMachineSummary, saveMachineSummary, reconcileSummaryDevice } f
 import { recordHeartbeat, recordTelemetryBatch } from './src/agentPresence.js';
 import { upsertDailyStatsOnD1 } from './src/dailyStats.js';
 import { recomputeUserHistoryOnD1, getUserContextOnD1 } from './src/userHistory.js';
+import { getKnownCategories, queueUnknownCategories } from './src/appCategoryLabelStore.js';
 
 interface Env {
   DB: D1Database;
@@ -165,6 +166,35 @@ export default {
 
 
 
+
+
+    if (method === 'POST' && url.pathname === '/api/agent/categories/resolve') {
+      try {
+        const auth = await requireDeviceAuth(env.DB,request,env);
+        if (!auth.allowed) return response(JSON.stringify(auth.body),auth.status,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+        let payload:unknown;
+        try { payload=await request.json(); } catch { payload=null; }
+        const body=payload&&typeof payload==='object'&&!Array.isArray(payload)?payload as Record<string,unknown>:{};
+        const agentId=typeof body.agentId==='string'?body.agentId.trim():'';
+        if(!agentId)return response(JSON.stringify({error:'agentId is required'}),400,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+        const raw=Array.isArray(body.tokens)?body.tokens:[];
+        const tokens=raw.filter((x):x is string=>typeof x==='string').slice(0,100);
+        const mappings=await getKnownCategories(env.DB,tokens);
+        const unresolved=tokens.filter(t=>!(t.trim().toLowerCase() in mappings));
+        const pending=await queueUnknownCategories(env.DB,unresolved);
+        return response(JSON.stringify({mappings,pending}),200,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      } catch {
+        return response(JSON.stringify({error:'Service temporarily unavailable'}),503,{
+          'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'
+        });
+      }
+    }
 
     if (method === 'GET' && url.pathname === '/api/agent/user-context') {
       try {
