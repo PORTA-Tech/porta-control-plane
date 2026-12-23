@@ -25,7 +25,9 @@ expected = {
     "policy_engine_runtime_state", "signed_intervention_commands", "policy_engine_execution_lock",
     "slo_metric_samples", "slo_gate_state", "slo_evaluation_lock",
     "cohort_trend_samples", "cohort_regression_events", "cohort_evaluation_lock",
-    "experiments", "experiment_lifecycle_events", "experiment_evaluation_lock"
+    "experiments", "experiment_lifecycle_events", "experiment_evaluation_lock",
+    "system_api_samples", "system_ui_samples", "system_stream_transitions",
+    "system_stream_age_samples", "system_stream_state"
 }
 missing = expected - tables
 if missing:
