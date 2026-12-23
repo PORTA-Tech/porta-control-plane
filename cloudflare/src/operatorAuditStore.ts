@@ -394,3 +394,48 @@ export async function readAuditMetricsOnD1(db: D1Database): Promise<AuditMetricO
     return { metric_name: row.metric_name, value: Number(row.value), labels };
   });
 }
+
+export interface ConfigLedgerRecordOnD1 {
+  configSeq: number; configVersion: string; appliedAtUtc: string; issuerId: string;
+  payload: unknown; rolloutStatus: string; previousConfigSeq?: number; previousHash?: string;
+  diffFromPrevious?: string; approvalTicket?: string; hash: string;
+}
+export interface ConfigLedgerIntegrityOnD1 { ok: boolean; index?: number; reason?: 'hash_mismatch' | 'broken_chain'; }
+async function sha256HexOnD1(value: string): Promise<string> {
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+  return Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+export async function readConfigLedgerOnD1(db: D1Database): Promise<ConfigLedgerRecordOnD1[]> {
+  const result = await db.prepare(`SELECT record_json FROM config_ledger ORDER BY config_seq ASC`).all<{ record_json: string }>();
+  return (result.results ?? []).map(row => JSON.parse(row.record_json) as ConfigLedgerRecordOnD1);
+}
+export async function appendConfigLedgerRecordOnD1(
+  db: D1Database, input: Omit<ConfigLedgerRecordOnD1, 'hash'>
+): Promise<ConfigLedgerRecordOnD1> {
+  const ledger = await readConfigLedgerOnD1(db);
+  const previous = ledger.at(-1);
+  const inheritedPreviousHash = input.previousHash ?? previous?.hash;
+  const normalized: Omit<ConfigLedgerRecordOnD1, 'hash'> = inheritedPreviousHash === undefined
+    ? input : { ...input, previousHash: inheritedPreviousHash };
+  const hash = await sha256HexOnD1(JSON.stringify(normalized));
+  const full: ConfigLedgerRecordOnD1 = { ...normalized, hash };
+  await db.prepare(`INSERT INTO config_ledger (config_seq, record_json, hash, applied_at_utc)
+    VALUES (?, ?, ?, ?)`).bind(full.configSeq, JSON.stringify(full), full.hash, full.appliedAtUtc).run();
+  return full;
+}
+export async function verifyConfigLedgerIntegrityOnD1(db: D1Database): Promise<ConfigLedgerIntegrityOnD1> {
+  const ledger = await readConfigLedgerOnD1(db);
+  for (let index = 0; index < ledger.length; index++) {
+    const item = ledger[index];
+    if (!item) return { ok: false, index, reason: 'broken_chain' };
+    const { hash, ...unsigned } = item;
+    const expectedHash = await sha256HexOnD1(JSON.stringify(unsigned));
+    if (hash !== expectedHash) return { ok: false, index, reason: 'hash_mismatch' };
+    if (index === 0) {
+      if (item.previousHash) return { ok: false, index, reason: 'broken_chain' };
+      continue;
+    }
+    if (item.previousHash !== ledger[index - 1]?.hash) return { ok: false, index, reason: 'broken_chain' };
+  }
+  return { ok: true };
+}
