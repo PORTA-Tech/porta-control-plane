@@ -104,3 +104,15 @@ CREATE INDEX IF NOT EXISTS idx_config_ledger_applied
   ON config_ledger (applied_at_utc, ledger_id);
 CREATE INDEX IF NOT EXISTS idx_config_ledger_seq
   ON config_ledger (config_seq);
+
+CREATE TABLE IF NOT EXISTS config_runtime_state (
+  state_id TEXT PRIMARY KEY CHECK (state_id = 'current'),
+  current_config_seq INTEGER NOT NULL,
+  current_config_version TEXT NOT NULL,
+  previous_config_seq INTEGER NULL,
+  previous_config_version TEXT NULL,
+  current_config_issuer_id TEXT NULL,
+  current_config_expires_at_utc TEXT NULL,
+  current_config_signature_valid INTEGER NOT NULL DEFAULT 0,
+  applied_at_utc TEXT NULL
+);
