@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
   upsertDeviceProfile: vi.fn(),
   authenticateAccountSession: vi.fn(),
   resolveAssignedRoleForUserOnD1: vi.fn(),
-  listOperatorAuditEventsOnD1: vi.fn()
+  listOperatorAuditEventsOnD1: vi.fn(),
+  assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
+  revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
+  findAuthSessionRecordByToken: vi.fn()
 }));
 
 vi.mock('./authUsers.js', () => ({
@@ -40,11 +43,16 @@ vi.mock('./deviceIdentity.js', () => ({
   authenticateAccountSession: mocks.authenticateAccountSession
 }));
 vi.mock('./rbacStore.js', () => ({
-  resolveAssignedRoleForUserOnD1: mocks.resolveAssignedRoleForUserOnD1
+  resolveAssignedRoleForUserOnD1: mocks.resolveAssignedRoleForUserOnD1,
+  assignRbacRoleOnD1: mocks.assignRbacRoleOnD1,
+  listRbacAssignmentsOnD1: mocks.listRbacAssignmentsOnD1,
+  revokeRbacRoleOnD1: mocks.revokeRbacRoleOnD1
 }));
 vi.mock('./operatorAuditStore.js', () => ({
-  listOperatorAuditEventsOnD1: mocks.listOperatorAuditEventsOnD1
+  listOperatorAuditEventsOnD1: mocks.listOperatorAuditEventsOnD1,
+  appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
+vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
 
 import { handleIdentity } from './identity.js';
 import type { D1Database } from './sentReports.js';
@@ -75,6 +83,11 @@ describe('D1 identity self-service routes', () => {
     mocks.authenticateAccountSession.mockResolvedValue({ accountId: 'account-1', userId: user.user_id });
     mocks.resolveAssignedRoleForUserOnD1.mockImplementation(async (_db: unknown, _userId: string, fallback: string) => fallback);
     mocks.listOperatorAuditEventsOnD1.mockResolvedValue([]);
+    mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
+    mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
+    mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
+    mocks.appendOperatorAuditEventOnD1.mockResolvedValue({ eventId: 'event-1' });
+    mocks.findAuthSessionRecordByToken.mockResolvedValue({ reauth_expires_at_utc: '2099-01-01T00:00:00.000Z' });
     mocks.findAuthUserRecordByUserId.mockResolvedValue(user);
     mocks.getAccount.mockResolvedValue(account);
     mocks.getAccountByPrimaryEmail.mockResolvedValue(null);
@@ -105,6 +118,38 @@ describe('D1 identity self-service routes', () => {
     const response = await handleIdentity(request('/v1/audit/events'), db);
     expect(response?.status).toBe(403);
     expect(mocks.listOperatorAuditEventsOnD1).not.toHaveBeenCalled();
+  });
+
+  it('lists D1 RBAC assignments for an authorized operator', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('operator');
+    const response = await handleIdentity(request('/v1/rbac/assignments?include_expired=true'), db);
+    expect(response?.status).toBe(200);
+    expect(mocks.listRbacAssignmentsOnD1).toHaveBeenCalledWith(db, true);
+  });
+
+  it('requires admin role and recent re-authentication to assign a role', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1', user_id: 'target@example.com' });
+    const response = await handleIdentity(request('/v1/rbac/assign', 'POST', {
+      user_id: 'target@example.com', role: 'viewer', scope: 'fleet', scope_id: 'global'
+    }), db);
+    expect(response?.status).toBe(200);
+    expect(mocks.assignRbacRoleOnD1).toHaveBeenCalledWith(db, expect.objectContaining({
+      user_id: 'target@example.com', role: 'viewer', scope: 'fleet', scope_id: 'global',
+      assigned_by: user.user_id
+    }));
+    expect(mocks.appendOperatorAuditEventOnD1).toHaveBeenCalled();
+  });
+
+  it('blocks sensitive RBAC writes when recent re-authentication has expired', async () => {
+    mocks.resolveAssignedRoleForUserOnD1.mockResolvedValue('admin');
+    mocks.findAuthSessionRecordByToken.mockResolvedValue({ reauth_expires_at_utc: '2000-01-01T00:00:00.000Z' });
+    const response = await handleIdentity(request('/v1/rbac/revoke', 'POST', {
+      user_id: 'target@example.com', role: 'viewer', scope: 'fleet', scope_id: 'global'
+    }), db);
+    expect(response?.status).toBe(403);
+    await expect(response?.json()).resolves.toMatchObject({ error_code: 'REAUTH_REQUIRED' });
+    expect(mocks.revokeRbacRoleOnD1).not.toHaveBeenCalled();
   });
 
   it('requires an interactive bearer session', async () => {
