@@ -49,7 +49,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 - /api/reports/* sender lookup, summary, preview, send, and delete.
 - /api/device/* device registration/link/unlink and credential flows.
 - POST /api/agent/action-events with device-auth-mode enforcement and idempotent D1 persistence.
-- POST /api/agent/machine-summary ingestion with required-field validation, canonical focus/continuity aliases, D1 upsert, anonymous-inventory handling, and device-credential-to-device matching. This is a partial port: growth/activation events, uptime sampling, and the machine-summary read/ack routes are not yet implemented.
+- POST /api/agent/machine-summary ingestion with required-field validation, canonical focus/continuity aliases, D1 upsert, anonymous-inventory handling, and device-credential-to-device matching. This remains a partial port: machine-summary read surfaces in the operator API are not yet ported, and full parity tests against the existing agent DTO are still required.
 - POST /api/agent/heartbeat and POST /api/agent/telemetry with matching request validation and response shapes. Presence currently uses isolate-local memory, as the original presence store did process-local; Cloudflare isolate distribution means this is not fleet-wide durable presence and must be replaced with D1/DO before operational use.
 - POST /api/agent/daily-stats with D1 upsert, focus/score derivation, coarse top-app and label normalization, goal/midday-answer preservation, and best-effort user-history recomputation to D1.
 - GET /api/agent/user-context with account/device authorization parity and D1-backed first-name/history context.
@@ -61,7 +61,7 @@ Implemented and covered by the Cloudflare migration test workflow:
 Still unported or incomplete:
 
 - Full /v1 global operator authentication and policy enforcement parity, including the existing RBAC policy engine.
-- Remaining agent routes: machine-summary read/ack routes, trusted machine-summary growth/activation and uptime sampling, durable fleet-wide heartbeat/telemetry presence, remaining history read APIs, narrative, digest delivery, and user context.
+- Remaining agent routes: machine-summary read/ack routes, machine-summary operator read surfaces, durable fleet-wide heartbeat/telemetry presence, remaining history read APIs, narrative, digest delivery, and user context.
 - Remaining /v1 controllers: config, rollout, SLO, nodes, machines, actions, growth read APIs, digest, cohorts, experiments, adapter, audit, policy, security, RBAC, system health, and categories.
 - Identity edge cases and complete admin user-management.
 - Growth active-day tracking and account activation processing.
