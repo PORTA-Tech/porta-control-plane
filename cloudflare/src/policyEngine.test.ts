@@ -97,6 +97,18 @@ describe('Cloudflare D1 policy engine', () => {
       `018f9b74-ff6a-7b10-baa1-6f4e77a2d901:prod/payments-api:1:2026-12-23T10:00:00.000Z`
     ));
     const { signature: _signature, signature_input_hash, ...signedPayload } = command;
+    expect(signedPayload).toEqual({
+      command_id: originalDeterministicUuid(
+        '018f9b74-ff6a-7b10-baa1-6f4e77a2d901:prod/payments-api:1:2026-12-23T10:00:00.000Z'
+      ),
+      policy_id: '018f9b74-ff6a-7b10-baa1-6f4e77a2d901',
+      target_service: 'payments-api',
+      action: 'scale_horizontal',
+      parameters: { desired_replicas: 10, reason: 'cpu_p95_above_85_percent' },
+      issued_at: '2026-12-23T10:00:00.000Z',
+      expires_at: '2026-12-23T10:05:00.000Z',
+      state_version: 1
+    });
     const expectedHash = createHash('sha256').update(canonicalize(signedPayload)).digest('hex');
     expect(signature_input_hash).toBe(expectedHash);
     expect(verify(null, Buffer.from(expectedHash, 'utf8'), signingKeyForVerification, Buffer.from(command.signature.signature, 'base64'))).toBe(true);
