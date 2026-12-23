@@ -19,7 +19,7 @@ const mocks = vi.hoisted(() => ({
   listRecentDeviceCredentialIssuancesOnD1: vi.fn(), listSecurityEventsOnD1: vi.fn(),
   readSensitivePolicyOnD1: vi.fn(), updateSensitivePolicyOnD1: vi.fn(),
   readAuditAlertHistoryOnD1: vi.fn(), readActiveAuditAlertsOnD1: vi.fn(), resolveAuditAlertOnD1: vi.fn(),
-  listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(),
+  listDecisionTracesOnD1: vi.fn(), verifyDecisionTraceOnD1: vi.fn(), readAuditMetricsOnD1: vi.fn(), incrementAuditMetricOnD1: vi.fn(),
   assignRbacRoleOnD1: vi.fn(), listRbacAssignmentsOnD1: vi.fn(),
   revokeRbacRoleOnD1: vi.fn(), appendOperatorAuditEventOnD1: vi.fn(),
   findAuthSessionRecordByToken: vi.fn(),
@@ -67,6 +67,7 @@ vi.mock('./operatorAuditStore.js', () => ({
   listDecisionTracesOnD1: mocks.listDecisionTracesOnD1,
   verifyDecisionTraceOnD1: mocks.verifyDecisionTraceOnD1,
   readAuditMetricsOnD1: mocks.readAuditMetricsOnD1,
+  incrementAuditMetricOnD1: mocks.incrementAuditMetricOnD1,
   appendOperatorAuditEventOnD1: mocks.appendOperatorAuditEventOnD1
 }));
 vi.mock('./authSessions.js', () => ({ findAuthSessionRecordByToken: mocks.findAuthSessionRecordByToken }));
@@ -117,6 +118,7 @@ describe('D1 identity self-service routes', () => {
     mocks.listDecisionTracesOnD1.mockResolvedValue([]);
     mocks.verifyDecisionTraceOnD1.mockResolvedValue({ trace_id: 'trace-1', result: 'match' });
     mocks.readAuditMetricsOnD1.mockResolvedValue([]);
+    mocks.incrementAuditMetricOnD1.mockResolvedValue(undefined);
     mocks.listRbacAssignmentsOnD1.mockResolvedValue([]);
     mocks.assignRbacRoleOnD1.mockResolvedValue({ assignment_id: 'assignment-1' });
     mocks.revokeRbacRoleOnD1.mockResolvedValue(1);
@@ -293,6 +295,9 @@ describe('D1 identity self-service routes', () => {
     expect(response?.status).toBe(403);
     await expect(response?.json()).resolves.toMatchObject({ error_code: 'REAUTH_REQUIRED' });
     expect(mocks.revokeRbacRoleOnD1).not.toHaveBeenCalled();
+    expect(mocks.incrementAuditMetricOnD1).toHaveBeenCalledWith(db, 'audit_access_denied_total', 1, { reason: 'reauth_required' });
+    expect(mocks.appendOperatorAuditEventOnD1).toHaveBeenCalledWith(db, user.user_id,
+      'security.access_denied', 'rbac.revoke', expect.objectContaining({ reason_code: 'reauth_required', result: 'DENIED' }));
   });
 
   it('requires an interactive bearer session', async () => {
