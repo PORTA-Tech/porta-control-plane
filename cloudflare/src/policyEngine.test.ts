@@ -133,6 +133,69 @@ describe('Cloudflare D1 policy engine', () => {
     expect(commands).toHaveLength(1);
   });
 
+  it('enforces the per-policy hourly trigger cap', async () => {
+    const recent = '2026-12-23T09:30:00.000Z';
+    const populated = {
+      services: {
+        'prod/payments-api': { replicas: 8, last_scale_time: null, last_policy_trigger: null, trigger_count_last_hour: 6, version: 0 },
+        'prod/checkout-api': { replicas: 12, last_scale_time: null, last_policy_trigger: null, trigger_count_last_hour: 0, version: 0 }
+      },
+      policies: {
+        '018f9b74-ff6a-7b10-baa1-6f4e77a2d901': {
+          last_trigger_at: null, trigger_timestamps: Array(6).fill(recent)
+        }
+      },
+      intervention_timestamps: [], scale_events: {}, traffic_shift_events: {}
+    };
+    const { db, commands } = database(populated);
+    const result = await evaluatePolicyEngineOnD1(
+      db, cpuRequest('2026-12-23T10:00:00.000Z'), signingKey()
+    );
+    expect(result.blocked_policy_ids).toContain('018f9b74-ff6a-7b10-baa1-6f4e77a2d901');
+    expect(commands).toHaveLength(0);
+  });
+
+  it('enforces the global hourly intervention cap', async () => {
+    const populated = {
+      services: {
+        'prod/payments-api': { replicas: 8, last_scale_time: null, last_policy_trigger: null, trigger_count_last_hour: 0, version: 0 },
+        'prod/checkout-api': { replicas: 12, last_scale_time: null, last_policy_trigger: null, trigger_count_last_hour: 0, version: 0 }
+      },
+      policies: {},
+      intervention_timestamps: Array(30).fill('2026-12-23T09:30:00.000Z'),
+      scale_events: {}, traffic_shift_events: {}
+    };
+    const { db, commands } = database(populated);
+    const result = await evaluatePolicyEngineOnD1(
+      db, cpuRequest('2026-12-23T10:00:00.000Z'), signingKey()
+    );
+    expect(result.blocked_policy_ids).toContain('018f9b74-ff6a-7b10-baa1-6f4e77a2d901');
+    expect(commands).toHaveLength(0);
+  });
+
+  it('caps traffic shifting at the original 50 percent per hour limit', async () => {
+    const populated = {
+      services: {
+        'prod/payments-api': { replicas: 8, last_scale_time: null, last_policy_trigger: null, trigger_count_last_hour: 0, version: 0 },
+        'prod/checkout-api': { replicas: 12, last_scale_time: null, last_policy_trigger: null, trigger_count_last_hour: 0, version: 0 }
+      },
+      policies: {},
+      intervention_timestamps: [],
+      scale_events: {},
+      traffic_shift_events: {
+        'prod/checkout-api': [{ timestamp: '2026-12-23T09:30:00.000Z', shift: 40 }]
+      }
+    };
+    const { db, commands } = database(populated);
+    const result = await evaluatePolicyEngineOnD1(db, {
+      environment: 'prod', service: 'checkout-api', timestamp: '2026-12-23T10:00:00.000Z',
+      metrics: [{ schema_name: 'control.telemetry.metric', metric_name: 'http_latency_ms',
+        aggregation: 'p99', window_seconds: 120, value: 900 }]
+    }, signingKey());
+    expect(result.signed_commands[0]?.parameters).toMatchObject({ shift_percentage: 10 });
+    expect(commands).toHaveLength(1);
+  });
+
   it('fails closed when the signing key is missing and does not persist runtime state', async () => {
     const { db, commands, getState } = database();
     await expect(evaluatePolicyEngineOnD1(db, cpuRequest('2026-12-23T10:00:00.000Z'), '')).rejects.toThrow('private key is not configured');
