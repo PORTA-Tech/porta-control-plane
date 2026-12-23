@@ -1,5 +1,5 @@
 import type { D1Database } from './sentReports.js';
-import { appendOperatorAuditEventOnD1, incrementAuditMetricOnD1 } from './operatorAuditStore.js';
+import { appendOperatorAuditEventOnD1, incrementAuditMetricOnD1, listDecisionTracesOnD1, readActiveAuditAlertsOnD1 } from './operatorAuditStore.js';
 
 export type PolicyActionType = 'scale_horizontal' | 'restart_pods' | 'traffic_shift';
 export interface PolicyMetricSample {
@@ -94,6 +94,64 @@ async function trace(db:D1Database,input:Record<string,unknown>,privateKeyPem:st
  await db.prepare(`INSERT OR IGNORE INTO audit_decision_traces
  (trace_id,correlation_id,timestamp,policy_id,state_version,target_service,metrics_snapshot_json,condition_result,action_decision,action_parameters_json,confidence_score,triggered_by,signature_json)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(input.trace_id,input.correlation_id,input.timestamp,input.policy_id,input.state_version,input.target_service,JSON.stringify(input.metrics_snapshot),input.condition_result?1:0,input.action_decision,JSON.stringify(input.action_parameters),input.confidence_score,input.triggered_by,signatureJson).run();
+ await incrementAuditMetricOnD1(db,'audit_traces_written_total',1,{target_service:String(input.target_service)});
+ const hasCorrelation=typeof input.correlation_id==='string'&&input.correlation_id.length>0;
+ await incrementAuditMetricOnD1(db,'correlation_trace_complete_total',hasCorrelation?1:0,{target_service:String(input.target_service)});
+ await incrementAuditMetricOnD1(db,'correlation_trace_incomplete_total',hasCorrelation?0:1,{target_service:String(input.target_service)});
+ await evaluatePolicyTraceAlertsOnD1(db,{
+  trace_id:String(input.trace_id),correlation_id:String(input.correlation_id),timestamp:String(input.timestamp),
+  target_service:String(input.target_service)
+ });
+}
+
+async function shortAlertId(seed:string):Promise<string>{
+ const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(seed)));
+ return Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('').slice(0,24);
+}
+async function appendOrUpdatePolicyAlertOnD1(db:D1Database,alert:{
+ alert_id:string;alert_type:'high_stress_probability'|'overload_probability'|'intervention_failure'|'policy_version_mismatch'|'latency_breach';
+ severity:'warning'|'critical';status:'active'|'resolved';first_seen_at:string;last_seen_at:string;
+ target_service:string;correlation_id:string;threshold:string;reason:string;
+}):Promise<void>{
+ const active=(await readActiveAuditAlertsOnD1(db,5000)).find(item=>item.alert_id===alert.alert_id);
+ const record=active?{...active,status:'active' as const,last_seen_at:alert.last_seen_at,
+  correlation_id:alert.correlation_id,reason:alert.reason}:alert;
+ await db.prepare(`INSERT INTO audit_alert_history
+ (history_id,alert_id,alert_type,severity,status,first_seen_at,last_seen_at,target_service,correlation_id,threshold,reason,created_at_utc)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),record.alert_id,record.alert_type,record.severity,
+  record.status,record.first_seen_at,record.last_seen_at,record.target_service,record.correlation_id,
+  record.threshold,record.reason,new Date().toISOString()).run();
+ if(!active)await incrementAuditMetricOnD1(db,'alerts_triggered_total',1,{alert_type:record.alert_type,severity:record.severity});
+}
+async function evaluatePolicyTraceAlertsOnD1(db:D1Database,trace:{trace_id:string;correlation_id:string;timestamp:string;target_service:string}):Promise<void>{
+ const nowMs=Date.parse(trace.timestamp);
+ const recent=(await listDecisionTracesOnD1(db,500)).filter(item=>nowMs-Date.parse(item.timestamp)<=300000);
+ const stress=recent.filter(item=>Number(item.metrics_snapshot.stress_likelihood??0)>0.9);
+ const overload=recent.filter(item=>Number(item.metrics_snapshot.overload_likelihood??0)>0.85);
+ const failures=recent.filter(item=>item.action_decision==='blocked'&&String(item.action_parameters.reason??'').toLowerCase().includes('intervention'));
+ const versions=recent.filter(item=>String(item.action_parameters.reason??'').toLowerCase().includes('policy_version_mismatch'));
+ const latency=recent.filter(item=>Number(item.metrics_snapshot.event_to_console_ms??0)>2000);
+ const span=(items:typeof recent)=>items.length>0?(Date.parse(items[items.length-1]!.timestamp)-Date.parse(items[0]!.timestamp))/1000:0;
+ if(stress.length&&span(stress)>=30)await appendOrUpdatePolicyAlertOnD1(db,{
+  alert_id:await shortAlertId('stress:'+trace.target_service),alert_type:'high_stress_probability',severity:'critical',status:'active',
+  first_seen_at:stress[0]!.timestamp,last_seen_at:stress[stress.length-1]!.timestamp,target_service:trace.target_service,
+  correlation_id:trace.correlation_id,threshold:'stress_likelihood > 0.9 for >30s',reason:'Sustained stress probability breach'});
+ if(overload.length&&span(overload)>=60)await appendOrUpdatePolicyAlertOnD1(db,{
+  alert_id:await shortAlertId('overload:'+trace.target_service),alert_type:'overload_probability',severity:'warning',status:'active',
+  first_seen_at:overload[0]!.timestamp,last_seen_at:overload[overload.length-1]!.timestamp,target_service:trace.target_service,
+  correlation_id:trace.correlation_id,threshold:'overload_likelihood > 0.85 for >60s',reason:'Sustained overload probability breach'});
+ if(failures.length>3)await appendOrUpdatePolicyAlertOnD1(db,{
+  alert_id:await shortAlertId('intervention-failure:'+trace.target_service),alert_type:'intervention_failure',severity:'critical',status:'active',
+  first_seen_at:failures[0]!.timestamp,last_seen_at:failures[failures.length-1]!.timestamp,target_service:trace.target_service,
+  correlation_id:trace.correlation_id,threshold:'failed interventions > 3 in 5m',reason:'Repeated intervention failures detected'});
+ if(versions.length)await appendOrUpdatePolicyAlertOnD1(db,{
+  alert_id:await shortAlertId('policy-version:'+trace.target_service),alert_type:'policy_version_mismatch',severity:'warning',status:'active',
+  first_seen_at:versions[0]!.timestamp,last_seen_at:versions[versions.length-1]!.timestamp,target_service:trace.target_service,
+  correlation_id:trace.correlation_id,threshold:'agent policy version == control-plane latest',reason:'Policy version mismatch observed'});
+ if(latency.length)await appendOrUpdatePolicyAlertOnD1(db,{
+  alert_id:await shortAlertId('latency:'+trace.target_service),alert_type:'latency_breach',severity:'warning',status:'active',
+  first_seen_at:latency[0]!.timestamp,last_seen_at:latency[latency.length-1]!.timestamp,target_service:trace.target_service,
+  correlation_id:trace.correlation_id,threshold:'event->console latency > 2s',reason:'End-to-end latency threshold breached'});
 }
 async function evaluatePolicyEngineUnlocked(db:D1Database,request:PolicyEvaluationRequest,privateKeyPem:string):Promise<PolicyEvaluationResponse>{
  const now=request.timestamp??new Date().toISOString(),nowMs=Date.parse(now);
